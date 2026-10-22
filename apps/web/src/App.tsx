@@ -1,0 +1,198 @@
+/**
+ * Copyright 2026 The Scenvo Authors
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import { useEffect } from 'react'
+
+import { createDocument } from '@scenvo/core'
+
+import { ArrangeBar } from '@/components/ArrangeBar'
+import { Canvas } from '@/components/Canvas'
+import { HelpDialog } from '@/components/HelpDialog'
+import { Inspector } from '@/components/Inspector'
+import { LibraryPanel } from '@/components/LibraryPanel'
+import { NodeNavigator, useNodeStepping } from '@/components/NodeNavigator'
+import { OutlinePanel } from '@/components/OutlinePanel'
+import { ResizeHandle } from '@/components/ResizeHandle'
+import { SearchPalette } from '@/components/SearchPalette'
+import { StatusBar } from '@/components/StatusBar'
+import { Toasts } from '@/components/Toasts'
+import { TopBar } from '@/components/TopBar'
+import { useShortcuts } from '@/hooks/useShortcuts'
+import { listProjects, putProject } from '@/lib/db'
+import { compactLegacyAudioNodes, fitLegacyImageNodes, hydrateMediaPreviews } from '@/lib/hydrate'
+import { useCanvasStore } from '@/store/canvasStore'
+import { reconcile, startMonitoring, stopMonitoring } from '@/providers/comfy/runtime'
+import { startAutosave, useProjectStore } from '@/store/projectStore'
+import { applyTheme, useI18n, useUiStore } from '@/store/uiStore'
+
+export function App() {
+  const theme = useUiStore((s) => s.theme)
+  const inspectorOpen = useUiStore((s) => s.inspectorOpen)
+  const libraryOpen = useUiStore((s) => s.libraryOpen)
+  const libraryWidth = useUiStore((s) => s.libraryWidth)
+  const inspectorWidth = useUiStore((s) => s.inspectorWidth)
+  const setLibraryWidth = useUiStore((s) => s.setLibraryWidth)
+  const setInspectorWidth = useUiStore((s) => s.setInspectorWidth)
+  const pushToast = useUiStore((s) => s.pushToast)
+  const { t } = useI18n()
+
+  useShortcuts()
+  useNodeStepping()
+
+  // ComfyUI's reachability and queue are polled once, at the app level: a
+  // component-level poll would restart on every tab switch and duplicate the
+  // websocket.
+  useEffect(() => {
+    startMonitoring()
+    return () => stopMonitoring()
+  }, [])
+
+  // A project opened after a reload may still have a queued prompt running on the
+  // server. Reattach to it rather than showing a node stuck at "queued" forever.
+  useEffect(() => {
+    void reconcile()
+  }, [])
+
+  // Theme is applied to <html> so the CSS variables used by Tailwind resolve.
+  useEffect(() => {
+    applyTheme(theme)
+  }, [theme])
+
+  // Autosave runs for the whole session; the cleanup cancels a pending write.
+  useEffect(() => startAutosave(), [])
+
+  /**
+   * Reconnect media whenever a project becomes the open one.
+   *
+   * Preview URLs are per-session, so a document that arrived from disk or from
+   * IndexedDB has dead ones. Watching the open project id — rather than poking
+   * this from every call site that can load a document — keeps the rule in one
+   * place: open a project, get its pictures back.
+   */
+  useEffect(() => {
+    let cancelled = false
+
+    const reconnect = (projectId: string) => {
+      // Sizes first: a document written before the audio node was compacted or
+      // before image nodes took their picture's shape still carries an old
+      // default, and the point of both changes is that those nodes are the wrong
+      // size to leave as they were.
+      compactLegacyAudioNodes()
+      fitLegacyImageNodes()
+
+      void hydrateMediaPreviews().catch((error: Error) => {
+        if (!cancelled) pushToast(`Could not reconnect media: ${error.message}`, 'error')
+      })
+      return projectId
+    }
+
+    reconnect(useCanvasStore.getState().doc.meta.id)
+
+    const unsubscribe = useCanvasStore.subscribe((state, previous) => {
+      if (state.doc.meta.id === previous.doc.meta.id) return
+      reconnect(state.doc.meta.id)
+    })
+
+    return () => {
+      cancelled = true
+      unsubscribe()
+    }
+  }, [pushToast])
+
+  // Open the most recent project on first load, or create one to start from.
+  useEffect(() => {
+    let cancelled = false
+
+    const boot = async () => {
+      const projectStore = useProjectStore.getState()
+      await projectStore.refresh()
+      if (cancelled) return
+
+      const projects = await listProjects()
+      if (cancelled) return
+
+      if (projects.length > 0 && projects[0]) {
+        useCanvasStore.getState().loadDocument(projects[0].doc, projects[0].id)
+        return
+      }
+
+      // First run: a fresh document, persisted immediately so a refresh does
+      // not lose it.
+      const doc = createDocument(t('app.untitled'))
+      useCanvasStore.getState().loadDocument(doc, doc.meta.id)
+      await putProject({
+        id: doc.meta.id,
+        name: doc.meta.name,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        doc,
+      })
+      await useProjectStore.getState().refresh()
+    }
+
+    void boot().catch((error: Error) => {
+      pushToast(`Could not load local projects: ${error.message}`, 'error')
+    })
+
+    return () => {
+      cancelled = true
+    }
+  }, [pushToast, t])
+
+  return (
+    <div className="flex h-full flex-col overflow-hidden bg-surface-0">
+      <TopBar />
+
+      <div className="flex min-h-0 flex-1">
+        {libraryOpen ? (
+          <>
+            <div style={{ width: libraryWidth }} className="flex min-h-0 shrink-0">
+              <LibraryPanel />
+            </div>
+            <ResizeHandle
+              side="left"
+              width={libraryWidth}
+              onResize={setLibraryWidth}
+              label={t('panel.library')}
+            />
+          </>
+        ) : null}
+
+        <OutlinePanel />
+
+        <main className="relative min-w-0 flex-1">
+          <Canvas
+            onUnsupportedDrop={(fileName) =>
+              pushToast(`Unsupported file type: ${fileName}`, 'error')
+            }
+          />
+          <ArrangeBar />
+          <div className="pointer-events-none absolute bottom-3 left-3 z-20">
+            <NodeNavigator />
+          </div>
+          <SearchPalette />
+          <Toasts />
+          <HelpDialog />
+        </main>
+
+        {inspectorOpen ? (
+          <>
+            <ResizeHandle
+              side="right"
+              width={inspectorWidth}
+              onResize={setInspectorWidth}
+              label={t('panel.inspector')}
+            />
+            <div style={{ width: inspectorWidth }} className="flex min-h-0 shrink-0">
+              <Inspector />
+            </div>
+          </>
+        ) : null}
+      </div>
+
+      <StatusBar />
+    </div>
+  )
+}

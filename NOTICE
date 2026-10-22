@@ -1,0 +1,58 @@
+Scenvo
+Copyright 2026 The Scenvo Authors
+
+This product includes software developed at the Scenvo project
+(https://github.com/scenvo/scenvo).
+
+--------------------------------------------------------------------------------
+THIRD-PARTY COMPONENTS
+--------------------------------------------------------------------------------
+
+Scenvo is distributed under the Apache License, Version 2.0. It depends on the
+following third-party open source packages. Each is used under its own license;
+the list below is provided for attribution purposes and is not a modification of
+those licenses.
+
+Runtime dependencies
+  React, React DOM                 MIT
+  @xyflow/react (React Flow)       MIT
+  Zustand                          MIT
+  Zod                              MIT
+  Immer                            MIT
+  nanoid                           MIT
+  idb                              ISC
+  clsx                             MIT
+  lucide-react                     ISC
+
+Build and development dependencies
+  TypeScript                       Apache-2.0
+  Vite                             MIT
+  @vitejs/plugin-react             MIT
+  Tailwind CSS                     MIT
+  PostCSS, Autoprefixer            MIT
+  Vitest                           MIT
+  rimraf                           BlueOak-1.0.0
+
+NOTE ON MODEL WEIGHTS AND EXTERNAL SERVICES
+
+Scenvo does not ship, bundle, or redistribute any machine learning model
+weights. The canvas workbench is model-agnostic: it connects to inference
+backends that you configure and run yourself.
+
+If you connect Scenvo to third-party model providers, you are responsible for
+complying with those providers' terms of service and model licenses. Model
+licenses differ materially — some permit commercial use, some do not, and some
+impose use-based restrictions. Refer to each provider's own documentation.
+
+--------------------------------------------------------------------------------
+TRADEMARKS
+--------------------------------------------------------------------------------
+
+"Scenvo" is the name of this project. No registered trademark is claimed. The
+Apache License does not grant permission to use the project name or logo except
+as required for reasonable and customary use in describing the origin of the
+Work.
+
+All other trademarks referenced in this repository are the property of their
+respective owners and are used for identification purposes only. No endorsement
+or affiliation is implied.

@@ -1,0 +1,493 @@
+# Changelog
+
+All notable changes to this project are documented here.
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
+this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Changed
+
+- **The shipped workflow now uses only nodes that ship with ComfyUI.** The
+  template carried three third-party pieces plus four empty UI shells from a
+  community build. All of them are gone: `SelfLiftH3Sampler` became
+  `RandomNoise` + `BasicGuider` + `SamplerCustomAdvanced`, `VHS_VideoCombine`
+  became `CreateVideo` + `SaveVideo`, `MiniMaxChunkFeedForward` was dropped (its
+  own description says the output matches the unchunked model), and the
+  `社区占位节点` shells were unreachable anyway. `ConditioningZeroOut` went with
+  them — the stock sampler takes no negative. 29 nodes became 22, and the
+  official H3 nodes make the case for it themselves: "sampling runs on the flat
+  pack with any stock sampler."
+- **Video references no longer need VideoHelperSuite.** `LoadVideo` +
+  `GetVideoComponents` decode a clip into the IMAGE batch the reference slot
+  wants, both from `comfy_extras`. Audio references already used the official
+  `LoadAudio`.
+- **The template ships no reference slots.** The old one carried three
+  `LoadImage` nodes named after the author's storyboard frames; next to them, the
+  slots they fed were rebuilt from the node's own wiring on every submit anyway.
+  Both are gone, so the template is valid on its own and names no private file.
+- **The seed is written to whichever input the sampler actually has.** Stock
+  `RandomNoise` calls it `noise_seed`, `KSampler` and `SelfLiftH3Sampler` call it
+  `seed`; writing the wrong key would have left the template's own seed in place
+  and silently ignored the user's.
+
+### Fixed
+
+- **`SaveVideo` needs a flat `format`.** A `DynamicCombo` takes its container as
+  the value and its nested choice as a sibling key — `format: "mp4"` plus
+  `codec: {codec: "h264"}`. Passing the nested object passes validation and then
+  arrives at `execute()` as nothing, which fails at the very last node after the
+  whole render has already run.
+
+- **Image nodes take the picture's shape.** The frame used to be a 320×320 square
+  whatever went into it: a 16:9 shot left bars above and below, a portrait one left
+  bars either side, and every empty frame reserved the room of the largest picture
+  it might ever hold. The frame is now derived from the picture and its crop — a
+  4:3 photo gets 277×258, a 9:16 portrait 146×310, a 16:9 frame 300×219, roughly
+  40% less area than before — and the picture fills it. Projects saved with the old
+  square are re-fitted when opened, unless the node was resized by hand. A crop
+  re-fits too, so cutting a landscape photo down to a portrait slice gives a
+  portrait node. The header gained a **按画面调整节点** button for a frame that was
+  resized by hand.
+- **`@` in a prompt no longer needs a space in front of it.** The trigger was
+  `(?:^|\s)@`, which is exactly wrong for Chinese: a space costs an IME switch, so
+  `一只猫@` silently opened nothing.
+- **The `@` list can no longer be cut off.** It was absolutely positioned inside
+  the node, which clips its content — the prompt sits at the bottom of a video
+  node, so the lower half of the list fell outside, and expanding the prompt made
+  it worse. It is now rendered in a portal, positioned in viewport coordinates,
+  flipped above the field when there is no room below, capped to the space that
+  exists and laid out in columns instead of one tall stack. It re-measures on
+  scroll, resize and wheel, so zooming does not leave it floating.
+- **The audio node is 70% of its size**: 294×78 instead of 420×112, with the meta
+  footer dropped (the row already shows elapsed and total time) and the waveform
+  tightened. Nodes in existing projects that sit at exactly the old default are
+  compacted when the project is opened; a node somebody sized by hand is left
+  alone, and the compaction does not mark the project dirty.
+- **Expanding a video node's prompt grows the prompt, not the video.** The preview
+  stage used to be `flex-1`, so it absorbed every spare pixel — expanding the
+  prompt enlarged the video and left the prompt at its 168px cap, which is
+  precisely backwards. The stage is now sized from the output aspect ratio and
+  capped to a share of the node, and the prompt block takes the freed height.
+- **Clicking a video node closes its parameter panel.** Drags are excluded by
+  comparing the pointer-down position, since a click still fires after a drag that
+  starts and ends on the same element.
+- **The canvas menu offers 复制** alongside 在此粘贴, disabled with an empty
+  selection.
+- **Media nodes have one input.** An image node used to declare two — `prompt`
+  for a text and `reference` for another image — which put two dots on the same
+  edge and asked the user to pick a type the app can infer anyway. Images and
+  videos now both expose a single `reference` input, matching what the workflow
+  already does with whatever is wired in. Port ids from older `.scv` files
+  (`prompt` on an image, `ref` on a video) resolve through an alias table, so
+  existing projects keep their wiring.
+- **Ports sit on the node's vertical centre line.** They used to stack down from
+  the top, which left a tall node looking wired at the shoulder.
+- **The audio node is a long rectangle.** 420×112 instead of 320×180, with one
+  row: play, waveform, time. The waveform is a single SVG path drawn twice and
+  clipped at the playhead instead of one `<span>` per sample — a few hundred
+  fewer elements per audio node — and it stretches to any node width.
+- **Video nodes report progress as a percentage**, on the job strip and in the
+  generate button, and the prompt box gains an expand control that grows the node
+  and restores the previous height when collapsed.
+- **Both side panels collapse** from the toolbar, and the choice is remembered.
+
+### Added
+
+- 复制 / 复制到下方 / 在此粘贴 on the canvas and node menus, backed by an
+  in-memory clipboard and Ctrl+C / Ctrl+V. Duplicating places copies below the
+  originals rather than diagonally on top of them.
+- **Dragging a row out of the asset library onto the canvas** creates a node where
+  it is dropped, typed from the asset's own mime rather than the library's current
+  filter.
+
+### Fixed
+
+- **A measured element was only ever measured once.** `useElementSize` attached its
+  `ResizeObserver` in a callback ref and disconnected it in an effect cleanup;
+  StrictMode runs effect → cleanup → effect on mount, so the simulated cleanup
+  killed the observer immediately and nothing re-attached it. The visible symptom
+  was an image drawn at the fit it had computed for the *empty* node's box, and it
+  is why the picture used to sit letterboxed inside a frame that had just been
+  shaped for it. The callback ref now owns the lifecycle, since React calls it with
+  `null` on unmount.
+
+- **Clicking an asset created an empty node — again, for a different reason.** The
+  panel dispatched a `scenvo:attach-asset` event for the canvas to pick up, but
+  `new CustomEvent(...)` defaults to `bubbles: false` while the listener sat on
+  `document`, so the event never left the element it was fired on. The placement
+  is now a plain function call (`lib/attach.ts`); a data operation does not need
+  an event bus, and routing it through one had now produced the same symptom
+  twice.
+- **A node could not load a file once it had one.** The drop handler lived on the
+  empty-state button, which stops rendering as soon as a node holds a picture,
+  clip or track. Dropping a replacement on a filled node did nothing at all — no
+  error, no change — so the node looked like it refused files. The whole node is
+  now the drop target: the border lights up, a "drop to load" badge appears, and
+  releasing replaces the media. A file of the wrong kind is refused with a toast
+  rather than silently accepted, and a read-only node ignores drops entirely.
+- **Replacing media could blank another node.** Releasing the old object URL was
+  unconditional, but a duplicate briefly shares its original's URL — and so does a
+  project that has just loaded. The URL is now released only when no other node
+  still displays it.
+- **Right-click → 上传 created an empty node.** The flow created the node, then
+  dispatched a `scenvo:drop-file` event at it for the node's drop handler to pick
+  up — but nothing ever listened for that event, so the file was discarded. The
+  same broken hand-off was behind "place this asset" in the library panel. Both
+  import and write the node data directly now.
+- **Duplicated nodes lost their picture.** `cloneNode` strips `previewUrl` to keep
+  session-scoped object URLs out of saved files, which also made a copy render as
+  an empty frame until the project was reloaded. Copies keep the URL and are then
+  given their own, so replacing the media on one cannot revoke the URL the other
+  is still using.
+- **A style warning on every edge.** The glow paths set the `animation` shorthand
+  and `animationDelay` in the same style object; depending on write order the
+  shorthand can reset the per-edge delay that staggers the wires. Written as
+  longhands now.
+- **Importing photographs no longer makes the canvas heavy.** Two photos were
+  enough to make the whole interface lag; the cost was invisible in the DOM,
+  which is why it took measuring rather than looking.
+  - Images are drawn from a 1600px derivative instead of the original, and the
+    asset library from a 160px one. A 5000×3750 photo now holds 7 MB of decoded
+    pixels in the node instead of 72 MB; a 12000×9000 one holds 7 MB instead of
+    432 MB. The original stays stored byte-for-byte for cropping and for uploads
+    to a model.
+  - Importing a file hashes the bytes directly instead of building a latin-1
+    string per 64 KiB chunk: 20 MB went from 782 ms of blocked main thread to
+    120 ms. The digest is bit-identical, so existing assets keep their ids.
+  - Both display copies come from a single decode. The import used to decode the
+    file once to read its dimensions and again to build a preview.
+  - The asset library lists 160px thumbnails, so refreshing it no longer decodes
+    every original in the project into a 28px box.
+  - `useElementSize` reads the ResizeObserver's own `contentRect` rather than
+    calling `getBoundingClientRect()` inside the callback, which forced a
+    synchronous reflow per measurement. It also reports layout pixels, so an
+    image's fit no longer depends on the zoom level it was mounted at.
+- Replacing a node's media releases the previous object URL.
+- Reopening a project restores its media. A node stores an `assetId` and an
+  object URL, and an object URL only lives as long as the tab that made it, so
+  after a reload every image frame came back empty even though the bytes were in
+  IndexedDB. On load the URLs are now rebuilt from the stored asset — the
+  derivative where one exists, which is also how older projects pick up the new
+  display copies without being re-imported. This is applied outside the command
+  stack: reconnecting media is not an edit, so it does not fill the undo history
+  or mark the project dirty.
+
+### Changed
+
+- The edge glow is stacked strokes rather than a blurred, drop-shadowed path.
+  Filtering an always-running dash animation re-rasterises it every frame; on a
+  machine without hardware acceleration that is a permanently busy CPU. Same
+  look, no per-frame filtering.
+
+- The canvas menu is five bare nouns — 文本 / 图片 / 视频 / 音频 / 上传 — instead
+  of five "新建…节点" sentences. Script nodes are created from the top palette,
+  where they belong: one per project, not dropped mid-canvas.
+- Connection ports are now a 20px ring with a plus, floating 8px outside the
+  node border, coloured by the node's accent. Hovering the node brings them up;
+  touching one scales it, glows it and pings a halo outward.
+- Edges carry a moving light: a short streak travelling along a dim rail, with a
+  bloom under it. Each wire is phase-offset from its id so the graph does not
+  pulse in lockstep, and the streak speeds up while the source node is running.
+
+### Added
+
+- Dragging a connection onto empty canvas opens a create palette listing the
+  node types that can actually receive what the source produces — an image
+  offers image and video, a video offers video. Picking one creates the node
+  already wired, in one undoable step, from the exact port the drag left.
+
+## [0.2.0] — 2026-10-21
+
+Scenvo now runs. Until this release the canvas could describe a shot; from here
+it can produce one, by driving a local ComfyUI through the user's own MiniMax H3
+workflow.
+
+### Added
+
+**ComfyUI execution**
+
+- `providers/comfy`: a client for upload, queue, websocket progress, cancel,
+  history and result download, plus the runtime that ties a node to a job.
+- The H3 graph is not rebuilt in TypeScript. `scripts/extract-comfy-api.mjs`
+  asks a running ComfyUI to convert the user's own workflow into API format with
+  its own `graphToPrompt()`, so whatever they tuned — LoRAs, attention patches,
+  the SelfLift upscaler — is exactly what runs. Re-run the script after editing
+  the workflow and Scenvo follows.
+- Values Scenvo owns are resolved by node class, not by id: prompt, aspect
+  ratio, megapixels, duration, steps and seed. A re-exported workflow keeps
+  working without touching code.
+- References wired into the node are uploaded, then assigned to the workflow's
+  own slots by kind and order — images to `ref_image_N`, clips to
+  `ref_video_N`, audio to `ref_audio_N` — which is what makes `@图片1` mean the
+  same thing in the prompt and in the graph.
+- Unreachable nodes are pruned before submission. A removed reference otherwise
+  leaves a `LoadImage` pointing at a file that is no longer uploaded, and
+  ComfyUI validates every node it is given.
+- A finished clip is downloaded into the content-addressed asset store and
+  attached to the node, so a project keeps its renders without a folder of
+  orphans.
+
+**Left rail**
+
+- Four tabs: nodes, assets, tasks, hardware.
+- Assets lists everything in IndexedDB with thumbnails and filters; clicking one
+  places it in the canvas through the same import path as a drop.
+- Tasks shows the live queue, per-job progress and a cancel button.
+- Hardware reports VRAM and RAM from `/system_stats`, because a stuck render is
+  usually an out-of-memory render.
+
+**Video node**
+
+- One input, one output. The workflow exposes twenty reference slots; the node
+  exposes the one decision a person actually makes.
+- Parameters moved into a panel that opens on click, with the workflow's eight
+  official aspect ratios (four landscape, four portrait), four resolution tiers,
+  duration presets plus a free slider, steps and seed.
+- The prompt field grows with its content, up to nine lines.
+- A determinate progress bar runs along the node header while it renders.
+
+**Canvas**
+
+- Right-click offers text, image, video, audio and upload; the upload picks the
+  node type from the file.
+- Connections glow, widen their hit area to 20px, animate while work flows
+  through them, and reveal a scissors at the midpoint that cuts them on click.
+
+### Changed
+
+- Scenvo targets MiniMax H3 only. The other model entries are gone: a catalogue
+  of models nothing can run is a promise the project cannot keep.
+
+### Fixed
+
+- ComfyUI refuses requests whose `Host` and `Origin` disagree on loopback, so
+  the dev proxy must pass the original Host through. With `changeOrigin: true`
+  every submit returned 403 with no explanation.
+- Sampling below the workflow's `transition_step` failed with "transition_step 6
+  out of range for 4 steps". The handover is now pulled back to the last
+  possible step.
+
+## [0.1.3] — 2026-10-19
+
+### Added
+
+**Video references**
+
+- A video node now takes image, video and audio inputs, and exposes the
+  synchronised audio track models like MiniMax H3 produce. Before this, an audio
+  node could not be wired into a video at all.
+- References are numbered from the graph in connection order, so an image wired
+  in second is `图片2` and stays `图片2` when a third is added.
+
+**`@` completion in the prompt**
+
+- Typing `@` lists the connected references with thumbnails; picking one inserts
+  `@图片1`, `@视频2`, `@音频1`. The token is plain text, so it survives a save
+  and can be edited by hand.
+- A strip under the prompt shows every reference as a thumbnail chip, and warns
+  when there are more of a kind than the model accepts.
+
+**MiniMax H3 parameters**
+
+- Resolutions are now 768P and 2K (short edge 768 / 1440), which is what H3
+  actually offers. 2K at 16:9 resolves to 2560×1440.
+- Ratios gained `adaptive` (image-to-video only — text-to-video has no source
+  frame to follow), 21:9, 4:3 and 3:4 alongside 16:9, 1:1 and 9:16.
+- Durations are whole seconds with presets from 4s to 30s plus a free slider.
+  H3 documents 4–15s; the local build's 30s ceiling is allowed but marked in red,
+  because past 15s coherence drifts.
+- Frame rate is fixed at 24 for H3, which is what the model runs at.
+
+**Automatic node names**
+
+- New nodes are named `图片1`, `图片2`, `音频1` … by type. Duplicates get the
+  next free number, and deleting a node never renumbers the ones that remain.
+
+**Image crop**
+
+- Crop dialog with a draggable region, corner handles, thirds guides and ratio
+  presets (free, 1:1, 16:9, 9:16, 4:3, 3:4, 21:9).
+- Applying keeps the crop non-destructively on the node: the asset is untouched
+  and the framing is stored as a normalised rect.
+- Producing writes the crop to a new PNG at source resolution and creates a new
+  image node beside the original, already connected to it.
+
+### Fixed
+
+- The image node laid its picture out against the node's declared size rather
+  than the measured content box, so a resized or rotated node could clip or
+  stretch. Layout is now computed from real pixels.
+
+## [0.1.2] — 2026-10-19
+
+### Added
+
+**Video generation settings**
+
+- A video node is now a brief, not just a drop target. It carries a prompt and
+  selects for model, aspect ratio, resolution and duration; the inspector adds
+  frame rate, seed, motion strength and a negative prompt.
+- Stage preview: the placeholder takes the shape of the requested frame and
+  prints the exact pixel size, so 16:9 and 9:16 are visibly different before
+  anything renders.
+- Six models in the catalogue (`packages/core/src/generation.ts`), four local
+  and two hosted, each declaring the ratios, resolutions, durations and frame
+  rates it supports. Adding a model is a data entry, not a code path.
+- Output size is derived from the short edge, so 1080p keeps 16:9 at 1920×1080
+  and 9:16 at 1080×1920. Both dimensions are aligned to 8px, which is what video
+  models accept.
+- Parameters are clamped to the model's capabilities on every edit *and* on
+  save, so a hand-edited project cannot request a shape the model cannot make.
+- Requests are queued onto the node with a status (`queued`, `running`, `done`,
+  `failed`). Until a provider adapter registers itself the strip says so in
+  plain words instead of spinning forever.
+- The prompt can come from a connected text node, so a wired graph does not need
+  the same sentence typed twice.
+
+**Canvas interaction**
+
+- Outline panel: every node listed by kind, with a filter, an orphan count and
+  click-to-frame. Double-clicking a row zooms all the way in.
+- Node navigator with a counter and `[` / `]` stepping, in reading order
+  (top-to-bottom, then left-to-right).
+- Tidy layout: a deterministic layered arrangement. Nodes are placed in columns
+  by dependency depth and stacked within a column; group frames are wrapped
+  around whatever ended up inside them. Undoable, and it reports "already tidy"
+  rather than claiming work it did not do.
+- Orphan detection: nodes with no connections are counted in the status bar and
+  listed in the outline, because nothing leads the eye to them on a large canvas.
+- Inline rename: double-click a node title to edit it in place. Renaming stops
+  event propagation so the canvas does not also treat the double click as
+  "focus this node".
+- Double-click a node to focus it: the rest of the canvas dims, `Esc` exits.
+- Snapping toggle, connection visibility toggle and read-only mode.
+- Zoom presets at 50 / 100 / 200% from the status bar.
+- Resizable side panels; double-click a divider to reset it.
+- Drag to reorder shots in a script node, with folio numbers renumbering to the
+  new order.
+
+**Visual**
+
+- Nodes gained a type stripe down the left edge, an "empty" badge in the header
+  and a metadata footer (characters, dimensions, duration, shot count).
+- Ports show their name on hover.
+- Selection now gets a ring in the node's own colour plus a deeper shadow, so it
+  reads at low zoom.
+- Top bar regrouped into identity / create / history / files / view / preferences.
+- Status bar reports node, connection and orphan counts, plus zoom presets.
+
+### Fixed
+
+- **Connection ports could not be grabbed.** The 12px dot straddled the node
+  border and the node wrapper clipped with `overflow: hidden`, so only about a
+  pixel of each port was reachable; a press anywhere on the dot landed on the
+  node body and no connection line ever started. Content is now clipped
+  separately from the ports, and each port carries an invisible 24px grab ring.
+- Double-clicking a node title both renamed it and zoomed into it, because the
+  canvas handler also received the event.
+
+## [0.1.1] — 2026-10-19
+
+Interaction and test-environment release. The canvas stopped being a blank
+surface with five node types and became something you can work in.
+
+### Added
+
+**Canvas interaction**
+
+- Context menu for the canvas, nodes and edges, with keyboard navigation
+- Alignment guides while dragging, with magnetic snap at 6 screen pixels
+- Connections coloured by the kind of value they carry
+- Node search (`Ctrl+F`) across titles, prompts, text content and shot lists
+- Arrow keys nudge the selection by 1px, `Shift` by 16px, coalesced into one
+  undo step
+
+**Arrangement**
+
+- Floating arrange bar with six alignment targets and two distribute modes,
+  shown only when a multi-selection makes them meaningful
+- Non-destructive image rotation and flipping; the asset is never rewritten
+
+**Export**
+
+- Shot list export to CSV (UTF-8 with BOM, formula-injection guarded) and
+  Markdown
+
+**Test environment**
+
+- `lab.html` — a second entry point with seeded fixture generators at four
+  scales (5 / 50 / 200 / 9 nodes) and a 56-check self-test panel
+- `scripts/smoke-lab.mjs` — drives the lab end to end in a headless browser
+
+### Fixed
+
+- **Serialisation was not byte-stable across a save → open → save cycle.** zod
+  rebuilds objects in schema order, so the second save reordered every node's
+  keys and dirtied the diff even with no edits. `toScv` now writes a canonical
+  key order, with a regression test. This is the property the format
+  documentation claimed and did not have.
+- An example fixture wired a `keyframes` output from the wrong end, producing an
+  edge React Flow could not route.
+
+## [0.1.0] — 2026-10-19
+
+The canvas release. The editing surface is complete and usable on its own;
+running a graph against real models comes next.
+
+### Added
+
+**Canvas**
+
+- Infinite canvas with pan, zoom, marquee selection, snap-to-grid and a minimap
+- Five node types: text, image, video, audio and script, plus group frames
+- Typed ports with compatibility rules, cycle detection and duplicate rejection
+- Live connection feedback: invalid targets are refused while the link is being
+  dragged, with the reason reported to the user
+- Node resize, collapse, lock, duplicate, group, ungroup and z-order control
+
+**Editing**
+
+- Undo and redo over a command stack, with coalescing so a burst of typing
+  collapses into a single history step
+- Shot list editor: shot number, scene, frame description, shot size, camera
+  move, dialogue and duration, with a running total
+- Audio waveform rendering with click-to-seek and keyboard scrubbing
+- Inline image and video preview, including fit/fill switching for images
+
+**Projects**
+
+- Autosave to IndexedDB with debouncing
+- Multiple local projects: create, rename, duplicate, delete
+- `.scv` import and export — plain JSON with stable key order, validated on read
+- Content-addressed media store, so the same file imported twice is stored once
+- Orphaned asset collection after a project is deleted
+
+**Interface**
+
+- Dark and light themes driven by CSS variables
+- Simplified Chinese and English with runtime switching
+- Keyboard shortcuts: space-drag pan, `T` for a text node, `Ctrl+Z`, `Ctrl+D`,
+  `Ctrl+G`, `Shift+1` to fit, `Delete` to remove
+- Drag and drop from the desktop onto the canvas, creating the matching node
+
+**Core package**
+
+- `@scenvo/core` with no DOM dependencies: document model, graph algorithms,
+  port resolution, content hashing, history and `.scv` serialisation
+- 49 unit tests covering connection rules, traversal, topological order,
+  serialisation round trips and the history stack
+
+### Notes
+
+- Media is not embedded in `.scv`. Projects reference assets by id; the binaries
+  live in the local asset store.
+- No model weights are bundled and no network requests are made by the canvas.
+
+[Unreleased]: https://github.com/scenvo/scenvo/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/scenvo/scenvo/compare/v0.1.3...v0.2.0
+[0.1.3]: https://github.com/scenvo/scenvo/compare/v0.1.2...v0.1.3
+[0.1.2]: https://github.com/scenvo/scenvo/compare/v0.1.1...v0.1.2
+[0.1.1]: https://github.com/scenvo/scenvo/compare/v0.1.0...v0.1.1
+[0.1.0]: https://github.com/scenvo/scenvo/releases/tag/v0.1.0
