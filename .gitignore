@@ -91,3 +91,11 @@ temp/
 
 # Competitor research — local only, not part of the open-source project
 .research/
+
+# Handover notes for continuing this project on another machine.
+#
+# Machine-specific by nature: local paths, the author's own ComfyUI workflow,
+# backend addresses. They travel with a directory copy — that is the point — but
+# they must not be published with the release. Remove this entry if a note is
+# meant to be public.
+HANDOVER/
