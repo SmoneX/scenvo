@@ -47,7 +47,7 @@ import {
   type TtsEmotion,
 } from '@scenvo/core'
 
-import { FloatingPanel, JobStrip, RefThumb } from './MediaChrome'
+import { EmptyPickButton, FloatingPanel, JobStrip, RefThumb } from './MediaChrome'
 import { NodeShell, useStoreNode } from './NodeShell'
 import { useMediaImport } from '@/hooks/useMediaImport'
 import { pickMediaFile } from '@/lib/files'
@@ -131,6 +131,8 @@ export function AudioNode(props: NodeProps) {
     // A press that travelled is a drag, not a click. The 4px allowance keeps a
     // trackpad's stray movement from swallowing the gesture.
     if (!press || Math.hypot(event.clientX - press.x, event.clientY - press.y) > 4) return
+    // The second click of a double click belongs to the title rename.
+    if (event.detail > 1) return
 
     // The node's controls and the panel act on their own; only the background
     // and header toggle the panel.
@@ -139,13 +141,9 @@ export function AudioNode(props: NodeProps) {
       return
     }
 
-    // An empty card has nothing to synthesise yet; a click asks for a track. The
-    // border still opens the panel, the way it does on every node.
-    if (!node?.data?.previewUrl && !target?.closest('[data-node-frame]')) {
-      void media.browse()
-      return
-    }
-
+    // Every click that is not a control opens the workbench, empty or not. The
+    // file picker is the explicit button in the empty state, so the card has no
+    // invisible upload region and no thin border to aim at.
     setSynthOpen((open) => !open)
   }
 
@@ -348,7 +346,6 @@ export function AudioNode(props: NodeProps) {
       progress={job?.progress ?? 0}
       onFileDrop={(file) => void media.accept(file)}
       onClick={handleClick}
-      frameClick
       overlay={
         synthOpen ? (
           <AudioTtsPanel
@@ -504,6 +501,7 @@ export function AudioNode(props: NodeProps) {
             <Music size={16} className="text-ink-3" />
           )}
           <span className="text-[11.5px] text-ink-2">{t('node.audio.empty')}</span>
+          <EmptyPickButton onClick={() => void media.browse()} />
           <span className="text-2xs text-ink-3">{t('node.audio.emptyHint')}</span>
         </div>
       )}

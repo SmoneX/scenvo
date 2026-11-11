@@ -201,19 +201,28 @@ node passes an `onFileDrop`. Three details make it behave:
 The same reasoning applies to clicking. On a card whose media fills the frame,
 the visible border is one pixel, and a press on it lands on the picture or the
 video element rather than the node — which reads as "the border does nothing".
-Image, audio and video cards therefore draw four thin strips over the inside of
-their edge band (`frameClick` in `NodeShell`). The strips sit inside the node's
-bounds on purpose: a hit area hanging past the edge adds to the element's
-`scrollHeight`, so a node that fits reports overflow. They carry no handler of
-their own; a press just bubbles to the node, so the drag-versus-click check still
-decides whether the gesture opens the panel or moves the card. Each card's click
-handler checks for the strip before its empty-state branch, so the border opens
-the workbench on an empty card instead of a file dialog. On a loaded video the
-picture itself is also a way in: the video's own click handler opens the panel
-and calls `preventDefault`, which keeps the same click from toggling playback;
-the native control bar along the bottom edge is left to play, pause and seek.
-Resize controls are raised above the strips and ports are outside them, so
-neither loses a pixel.
+The first answer was an invisible band along the inside of the edge, then a
+wider one that lit up under the pointer; both still asked a person to aim at a
+narrow strip for the most common gesture on the card. The band is gone.
+
+An empty card is now a single large target: a click anywhere on it — face, edge
+or caption — opens its workbench. That click used to be how a file was chosen,
+which is why the empty state was a button; the upload moved to one labelled
+`选择文件` button and nothing else opens a file dialog. Drag-and-drop still
+loads a file anywhere on the card, empty or filled. The button carries `nodrag`,
+so a press on it that turns into a drag moves the node rather than starting a
+file pick, and each node's click handler ignores clicks whose target is a
+control (`button`, `a`, `input`, `textarea`, `select`, `[role="slider"]`, a
+media panel).
+
+On a loaded video the picture itself is also a way in: the video's own click
+handler opens the panel and calls `preventDefault`, which keeps the same click
+from toggling playback; the native control bar along the bottom edge is left to
+play, pause and seek. The drag-versus-click check is unchanged — a press that
+travels more than 4px moves the node instead of opening anything. The resize
+lines are non-interactive (`pointerEvents: 'none'`, no border) so an edge press
+still reaches the node's own handler after selecting the card; corner handles
+keep resizing, and ports sit outside the card, so neither loses a pixel.
 
 ### 11. A data operation is a function call, not an event
 

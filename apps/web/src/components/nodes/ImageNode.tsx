@@ -44,7 +44,7 @@ import {
 
 import { CropDialog } from '../CropDialog'
 import { NodeShell, useStoreNode } from './NodeShell'
-import { FloatingPanel, JobStrip, RefThumb } from './MediaChrome'
+import { EmptyPickButton, FloatingPanel, JobStrip, RefThumb } from './MediaChrome'
 import { useElementSize } from '@/hooks/useElementSize'
 import { useMediaImport } from '@/hooks/useMediaImport'
 import { assetBlob, cropBlobToFile, cropFileName } from '@/lib/cropTool'
@@ -373,6 +373,8 @@ export function ImageNode(props: NodeProps) {
     pressAt.current = null
     // A press that travelled is a drag, not a click.
     if (!press || Math.hypot(event.clientX - press.x, event.clientY - press.y) > 4) return
+    // The second click of a double click belongs to the title rename.
+    if (event.detail > 1) return
 
     const target = event.target as HTMLElement | null
     if (
@@ -383,15 +385,9 @@ export function ImageNode(props: NodeProps) {
       return
     }
 
-    // An empty card has no workflow to open yet; a click asks for a picture. The
-    // whole surface is the target, and a press that travelled is a drag. The
-    // border is the exception: it is the workbench gesture on every node, so it
-    // opens the panel instead of a file dialog, empty or not.
-    if (!hasImage && !target?.closest('[data-node-frame]')) {
-      void media.browse()
-      return
-    }
-
+    // Every click that is not a control opens the workbench, empty or not. The
+    // file picker is the explicit button in the empty state, so the card has no
+    // invisible upload region and no thin border to aim at.
     toggleEditing()
   }
 
@@ -474,7 +470,6 @@ export function ImageNode(props: NodeProps) {
         // filled one it replaces the picture.
         onFileDrop={(file) => void media.accept(file)}
         onClick={handleClick}
-        frameClick
         overlay={
           editing ? (
             <ImageWorkflowPanel
@@ -607,6 +602,7 @@ export function ImageNode(props: NodeProps) {
               <ImagePlus size={20} className="text-ink-3" />
             )}
             <span className="text-[11.5px] text-ink-2">{t('node.image.empty')}</span>
+            <EmptyPickButton onClick={() => void media.browse()} />
             <span className="text-2xs text-ink-3">{t('node.image.emptyHint')}</span>
           </div>
         )}

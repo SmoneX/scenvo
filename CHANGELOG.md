@@ -125,13 +125,14 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 - **A picture or a clip is a way into its workbench.** A click on an image opens
   the image workflow; a click on a loaded video's picture opens its shot settings.
   The video's native control bar keeps its own clicks, so play, pause and seeking
-  are unchanged, and an empty card still asks for a file when its face is clicked
-  rather than its border.
-- **The middle of an empty node drags as well as uploads.** Empty image, video
-  and audio cards used to be a button carrying `nodrag`, so a press there could
-  not move the node and the only visible affordance swallowed drags. They are
-  plain surfaces now: a press that travels moves the node, and only a press that
-  stays within 4px asks for a file.
+  are unchanged.
+- **An empty card is one big way into its workbench.** A click anywhere on an
+  empty image, video or audio card — face, edge, caption — opens the workbench.
+  Uploading moved to a labelled 选择文件 button in the empty state, and only that
+  button opens a file dialog. There is no invisible border band to find and
+  nothing to aim at, and drag-and-drop still loads a file anywhere on the card.
+  The button keeps `nodrag`, so a press on it that turns into a drag moves the
+  node instead of starting a file pick.
 - **The node library flyout is half its width.** Palette entries stack in a single
   column inside a 132px sheet instead of a two-column 248px one, so it covers far
   less of the graph while still listing every node type.
@@ -163,15 +164,27 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   `seed`; writing the wrong key would have left the template's own seed in place
   and silently ignored the user's.
 
+### Removed
+
+- **The outline panel is gone.** Its toolbar button was the only way in; the
+  panel, its filter and its strings left with the button. Node stepping and the
+  status bar's orphan count stay.
+
 ### Fixed
 
 - **The image, audio and video cards open from their border too.** A media card
   fills its whole frame, so the only border left was a single pixel and a press
-  on it either missed the node or landed on the video. All three cards now carry
-  a thin hit band along the inside of each edge that feeds the same click
-  handler, so a press on the frame toggles the panel while a drag that starts
-  there still moves the node — and on an empty card the border opens the
-  workbench instead of a file dialog. The band stays within the node, so a card
+  on it either missed the node or landed on the video. All three cards now test
+  the pointer's position against the frame's band, so a press on the frame
+  toggles the panel while a drag that starts there still moves the node — and on
+  an empty card the border opens the workbench instead of a file dialog. The
+  target no longer decides: pressing an unselected card selects it, which mounts
+  the resize line under the cursor, and that used to turn a click on the outer
+  edge into a file dialog. The band is no longer a six-pixel secret: an empty
+  card's band is 16px and tints with the node's accent under the pointer, so
+  the border shows itself before the press; a loaded card keeps it thin for the
+  playback controls. The caption is chrome too and opens the workbench, so
+  neither gesture asks anyone to aim. The band stays within the node, so a card
   that fits does not report overflow, and resize handles and ports keep the
   pixels they own.
 - **A tab closed inside the autosave window keeps its last edit.** The 1.2s

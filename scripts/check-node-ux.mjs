@@ -473,28 +473,26 @@ assert(upload.scheme === 'blob', 'the picture is served from the asset store')
 assert(Boolean(upload.title), `the node carries a name (${upload.title})`)
 
 // ---------------------------------------------------------------------------
-// 3b. An empty image node's border opens the workbench; its prompt folds
+// 3b. An empty image node opens the workbench; its prompt folds
 // ---------------------------------------------------------------------------
 
 console.log('\nImage workbench')
-const workbench = await evaluate(`(async () => {
+const workbenchId = await evaluate(`(async () => {
   const store = window.__scenvo.canvas;
   const id = store.getState().addNode('image', { x: 40, y: 1180 });
+  store.getState().clearSelection();
   await new Promise((r) => setTimeout(r, 500));
-
-  const node = document.querySelector('[data-node-id="' + id + '"]');
-  const strip = node?.querySelector('[data-node-frame] span');
-  const bounds = strip.getBoundingClientRect();
-  const at = {
-    bubbles: true,
-    cancelable: true,
-    clientX: Math.round(bounds.left + bounds.width / 2),
-    clientY: Math.round(bounds.top + bounds.height / 2),
-  };
-  strip.dispatchEvent(new PointerEvent('pointerdown', at));
-  strip.dispatchEvent(new MouseEvent('click', at));
-  await new Promise((r) => setTimeout(r, 400));
-
+  return id;
+})()`)
+// Open through the header toggle. The card itself is covered by the clicks in
+// the next section; this one is about the prompt field inside the panel.
+await evaluate(`(() => {
+  document.querySelector('[data-node-id="${workbenchId}"] [data-action="image-edit"]').click()
+  return true
+})()`)
+await sleep(400)
+const workbench = await evaluate(`(async () => {
+  const id = '${workbenchId}';
   const panel = [...document.querySelectorAll('[data-media-panel]')].find(
     (el) => el.dataset.mediaPanel === 'image-edit',
   );
@@ -523,16 +521,164 @@ const workbench = await evaluate(`(async () => {
   };
 })()`)
 console.log(`  info  ${JSON.stringify(workbench)}`)
-assert(workbench.panelOpen, 'clicking an empty image node border opens its workbench')
+assert(workbench.panelOpen, 'clicking an empty image node opens its workbench')
 assert(workbench.hasExpand, 'the image prompt has a fold control')
 assert((workbench.collapsed ?? 999) < 80, `it starts folded (${workbench.collapsed}px)`)
 assert(workbench.expanded === 320, `expanding gives it a paragraph (${workbench.expanded}px)`)
 assert(workbench.restored === workbench.collapsed, 'folding again returns the earlier height')
 
 // ---------------------------------------------------------------------------
+// 3b2. A press anywhere on an empty card opens the workbench
+// ---------------------------------------------------------------------------
+
+// An empty card is one big "open the workbench" target. Uploading moved to an
+// explicit button, so there is no border band, no face zone, and nothing for a
+// person to aim at. These use real mouse input at the outermost pixel, well
+// inside the card, and on the face.
+console.log('\nEmpty card')
+const emptyNodes = await evaluate(`(async () => {
+  const store = window.__scenvo.canvas;
+  const pane = document.querySelector('.react-flow').getBoundingClientRect();
+  const viewport = document.querySelector('.react-flow__viewport');
+  const matrix = new DOMMatrixReadOnly(getComputedStyle(viewport).transform);
+  const zoom = matrix.a || 1;
+  // Count file dialogs without opening one: only the explicit button may ask.
+  window.__picks = 0;
+  window.__origInputClick = HTMLInputElement.prototype.click;
+  HTMLInputElement.prototype.click = function () {
+    if (this.type === 'file') { window.__picks += 1; return; }
+    return window.__origInputClick.call(this);
+  };
+  // Close the workbench left open above. Its panel is local state — deselecting
+  // the node does not dismiss it — and it would sit over the cards below.
+  document.querySelector('[data-media-panel] header button')?.click();
+  // Place the cards around the pane's middle so every test point, including the
+  // one 12px above the bottom, stays inside the window at whatever zoom the
+  // earlier sections left behind.
+  const center = {
+    x: (pane.left + pane.width / 2 - matrix.e) / zoom,
+    y: (pane.top + pane.height / 2 - matrix.f) / zoom,
+  };
+  const ids = {};
+  for (const [kind, dx] of [['audio', -300], ['video', 0], ['image', 300]]) {
+    ids[kind] = store.getState().addNode(kind, {
+      x: center.x + dx - 140,
+      y: center.y - 140,
+    });
+  }
+  store.getState().clearSelection();
+  await new Promise((r) => setTimeout(r, 700));
+  const rects = {};
+  for (const [kind, id] of Object.entries(ids)) {
+    const card = document.querySelector('[data-node-id="' + id + '"] .rounded-node');
+    const r = card.getBoundingClientRect();
+    rects[kind] = {
+      id,
+      top: r.top,
+      left: r.left,
+      right: r.right,
+      bottom: r.bottom,
+      w: r.width,
+      h: r.height,
+    };
+  }
+  return rects;
+})()`)
+
+const PANEL_BY_KIND = { audio: 'audio-tts', video: 'video-details', image: 'image-edit' }
+const panelName = () =>
+  evaluate(`document.querySelector('[data-media-panel]')?.dataset.mediaPanel ?? null`)
+const closeEmptyPanel = async () => {
+  await evaluate(`(() => {
+    document.querySelector('[data-media-panel] header button')?.click()
+    window.__scenvo.canvas.getState().clearSelection()
+    return true
+  })()`)
+  await sleep(300)
+}
+
+const emptyOpened = {}
+for (const [kind, rect] of Object.entries(emptyNodes)) {
+  emptyOpened[kind] = {}
+  const points = {
+    outer: { x: rect.right - 0.5, y: rect.top + 30 },
+    edge: { x: rect.left + rect.w * 0.32, y: rect.bottom - 12 },
+    // Above the middle: the empty state's upload button is centred, and that
+    // button is meant to ask for a file.
+    face: { x: rect.left + rect.w / 2, y: rect.top + rect.h * 0.28 },
+    header: { x: rect.left + 42, y: rect.top - 12 },
+  }
+  for (const [where, at] of Object.entries(points)) {
+    await evaluate('window.__picks = 0')
+    await click(at.x, at.y)
+    await sleep(400)
+    emptyOpened[kind][where] = {
+      panel: await panelName(),
+      picks: await evaluate('window.__picks'),
+    }
+    await closeEmptyPanel()
+  }
+}
+console.log(`  info  ${JSON.stringify(emptyOpened)}`)
+for (const kind of ['audio', 'video', 'image']) {
+  for (const where of ['outer', 'edge', 'face', 'header']) {
+    assert(
+      emptyOpened[kind]?.[where]?.panel === PANEL_BY_KIND[kind],
+      `a press on the empty ${kind} card's ${where} opens its workbench`,
+    )
+    assert(
+      emptyOpened[kind]?.[where]?.picks === 0,
+      `a press on the empty ${kind} card's ${where} does not ask for a file`,
+    )
+  }
+}
+
+// The empty state owns the only upload target, and it is a labelled button.
+const pickButton = {}
+for (const [kind, rect] of Object.entries(emptyNodes)) {
+  const point = await evaluate(`(() => {
+    const node = document.querySelector('[data-node-id="${rect.id}"]');
+    const button = node?.querySelector('[data-empty-pick]');
+    if (!button) return null;
+    const r = button.getBoundingClientRect();
+    return { label: button.textContent?.trim() ?? '', x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  })()`)
+  assert(Boolean(point?.label), `the empty ${kind} card shows an upload button`)
+  await evaluate('window.__picks = 0')
+  await click(point.x, point.y)
+  await sleep(400)
+  pickButton[kind] = {
+    picks: await evaluate('window.__picks'),
+    panel: await panelName(),
+  }
+}
+console.log(`  info  ${JSON.stringify(pickButton)}`)
+for (const kind of ['audio', 'video', 'image']) {
+  assert(pickButton[kind]?.picks === 1, `the ${kind} upload button asks for a file`)
+  assert(pickButton[kind]?.panel === null, `the ${kind} upload button does not open the panel`)
+}
+
+await evaluate(`(() => {
+  HTMLInputElement.prototype.click = window.__origInputClick
+  delete window.__origInputClick
+  window.__scenvo.canvas.getState().clearSelection()
+  return true
+})()`)
+await sleep(300)
+
+// ---------------------------------------------------------------------------
 // 3c. A workbench title renames the node it belongs to
 // ---------------------------------------------------------------------------
 
+// The empty-card section above closes the workbench. Reopen it through the
+// header toggle; the card gesture is already covered by that section.
+await evaluate(`(() => {
+  if (!document.querySelector('[data-media-panel="image-edit"]')) {
+    document.querySelector('[data-node-id="${workbench.id}"] [data-action="image-edit"]').click()
+  }
+  return true
+})()`)
+await sleep(300)
 const renamedPanel = await evaluate(`(async () => {
   const panel = [...document.querySelectorAll('[data-media-panel]')].find(
     (el) => el.dataset.mediaPanel === 'image-edit',

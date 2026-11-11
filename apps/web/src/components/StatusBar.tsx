@@ -157,7 +157,7 @@ export function StatusBar() {
             className="flex items-center gap-1 rounded px-1 text-ink-2
               transition-colors hover:bg-surface-2 hover:text-ink-1"
             onClick={() => setSelection(orphans.map((n) => n.id))}
-            title={t('outline.orphanHint')}
+            title={t('status.orphansHint')}
           >
             <AlertTriangle size={9} />
             <span className="tabular-nums">{t('status.orphans', { count: orphans.length })}</span>

@@ -749,30 +749,6 @@ async function main() {
     await evaluate(ws, `window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))`)
     await sleep(300)
 
-    // --- outline ----------------------------------------------------------
-    console.log('\nOutline')
-
-    await evaluate(ws, `document.querySelector('[data-action="toggle-outline"]').click()`)
-    await sleep(600)
-
-    const outlineRows = await evaluate(
-      ws,
-      `document.querySelectorAll('[data-outline-node]').length`,
-    )
-    assert(outlineRows > 0, `outline lists every node (${outlineRows})`)
-
-    // Clicking a row selects and frames it.
-    await evaluate(ws, `document.querySelector('[data-outline-node]').click()`)
-    await sleep(600)
-    const selectedFromOutline = await evaluate(
-      ws,
-      `document.querySelectorAll('.react-flow__node.selected').length`,
-    )
-    assert(selectedFromOutline >= 1, 'outline row selects its node')
-
-    await evaluate(ws, `document.querySelector('[data-action="toggle-outline"]').click()`)
-    await sleep(400)
-
     // --- node navigator ---------------------------------------------------
     console.log('\nNavigator')
 

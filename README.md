@@ -91,7 +91,7 @@ headers, so a cross-origin page cannot submit a prompt.
 - Nodes are named on creation (`图片1`, `图片2` …) by kind
 - Cycle detection, duplicate rejection and live feedback while dragging a link
 - Resize, collapse, lock, duplicate, group, z-order
-- Outline panel, node stepping with a counter, and orphan detection
+- Node stepping with a counter, and orphan detection
 - One-click tidy layout: a deterministic layered arrangement, undoable
 - Focus mode, snapping toggle, connection visibility, read-only view
 - Alignment guides with magnetic snap; align and distribute for a selection
@@ -172,10 +172,8 @@ Dragging a node shows alignment guides and snaps to them; the magnet button turn
 snapping off when you want free placement. Selecting two or more nodes brings up
 an align-and-distribute bar at the top of the canvas.
 
-The outline panel (list icon in the toolbar) indexes every node by kind, surfaces
-the ones with no connections, and frames a node when you click it. The status bar
-counts orphans for the same reason: on a large canvas, an unconnected node is one
-you will never find by looking.
+The status bar counts orphans: on a large canvas, an unconnected node is one you
+will never find by looking.
 
 Dropping a file onto the canvas creates the matching node and loads the media.
 Dropping onto an existing node replaces its media.

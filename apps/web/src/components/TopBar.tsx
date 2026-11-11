@@ -19,7 +19,6 @@ import {
   FolderPlus,
   Image as ImageIcon,
   Languages,
-  LayoutList,
   Magnet,
   Moon,
   Music,
@@ -76,8 +75,6 @@ export function TopBar() {
   const toggleTheme = useUiStore((s) => s.toggleTheme)
   const setHelpOpen = useUiStore((s) => s.setHelpOpen)
   const setSearchOpen = useUiStore((s) => s.setSearchOpen)
-  const setOutlineOpen = useUiStore((s) => s.setOutlineOpen)
-  const outlineOpen = useUiStore((s) => s.outlineOpen)
   const libraryOpen = useUiStore((s) => s.libraryOpen)
   const setLibraryOpen = useUiStore((s) => s.setLibraryOpen)
   const inspectorOpen = useUiStore((s) => s.inspectorOpen)
@@ -384,18 +381,6 @@ export function TopBar() {
             aria-pressed={libraryOpen}
           >
             <PanelLeft size={14} />
-          </button>
-
-          <button
-            type="button"
-            data-action="toggle-outline"
-            className={`btn h-7 w-7 justify-center px-0 ${outlineOpen ? 'btn-active' : ''}`}
-            onClick={() => setOutlineOpen(!outlineOpen)}
-            title={t('action.outline')}
-            aria-label={t('action.outline')}
-            aria-pressed={outlineOpen}
-          >
-            <LayoutList size={14} />
           </button>
 
           <ViewToggles />

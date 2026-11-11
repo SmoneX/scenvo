@@ -112,18 +112,6 @@ export interface NodeShellProps {
    * the handler sits on the root element so the node can filter the target.
    */
   onClick?: (event: ReactMouseEvent<HTMLDivElement>) => void
-  /**
-   * Widens the node's frame for clicking.
-   *
-   * A media card fills its whole border, so the only "frame" left is a single
-   * pixel — far too small to aim at. These strips claim the inner edge band of
-   * the card, on top of the media, so a press on the border reaches the same
-   * click handler as a press on the background. They stay inside the node: a
-   * strip hanging past it adds to `scrollHeight` and makes a node that fits
-   * look like it overflows. Resize controls sit above them, and a drag that
-   * starts on one still moves the node.
-   */
-  frameClick?: boolean
 }
 
 export function NodeShell({
@@ -142,7 +130,6 @@ export function NodeShell({
   progress,
   onFileDrop,
   onClick,
-  frameClick = false,
 }: NodeShellProps) {
   const storeNode = useCanvasStore((s) => s.doc.nodes.find((n) => n.id === rfProps.id))
   const toggleCollapse = useCanvasStore((s) => s.toggleCollapse)
@@ -225,7 +212,10 @@ export function NodeShell({
           isVisible={selected && !locked}
           minWidth={spec.minSize.width}
           minHeight={spec.minSize.height}
-          lineStyle={{ borderWidth: 0 }}
+          // The edge lines are a one-pixel resize target nobody can aim at, and
+          // they sit on top of the card — any press there belongs to the node,
+          // which opens the workbench. Corners keep resizing.
+          lineStyle={{ borderWidth: 0, pointerEvents: 'none' }}
           handleStyle={{
             width: 8,
             height: 8,
@@ -464,24 +454,6 @@ export function NodeShell({
         )}
 
         </div>
-
-        {/* Border hit area. Four thin strips cover the card's inner edge so a
-            press on the frame is a press on the node, not on the media inside
-            it. They stay within the node's bounds — a strip hanging outside
-            adds to `scrollHeight`. */}
-        {frameClick ? (
-          <div
-            aria-hidden
-            data-node-frame
-            className="pointer-events-none absolute inset-x-0 bottom-0"
-            style={{ top: HEADER_TOTAL }}
-          >
-            <span className="pointer-events-auto absolute left-0 right-0 top-0 h-2" />
-            <span className="pointer-events-auto absolute bottom-0 left-0 right-0 h-2" />
-            <span className="pointer-events-auto absolute bottom-0 left-0 top-0 w-2" />
-            <span className="pointer-events-auto absolute bottom-0 right-0 top-0 w-2" />
-          </div>
-        ) : null}
 
         {!readOnly
           ? spec.inputs.map((port, index) => (

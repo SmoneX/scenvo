@@ -61,7 +61,7 @@ import {
 } from '@scenvo/core'
 
 import { NodeShell, useStoreNode } from './NodeShell'
-import { FloatingPanel, JobStrip, RefThumb, ReferenceStrip } from './MediaChrome'
+import { EmptyPickButton, FloatingPanel, JobStrip, RefThumb, ReferenceStrip } from './MediaChrome'
 import { useMediaImport } from '@/hooks/useMediaImport'
 import { collectReferences, type NodeReference } from '@/lib/references'
 import { formatDuration } from '@/lib/media'
@@ -114,18 +114,18 @@ export function VideoNode(props: NodeProps) {
   }, [])
 
   /**
-   * A click opens the panel (or the file picker on an empty node); a drag must
-   * not.
+   * A click opens the panel; a drag must not.
    *
    * Selecting and dragging both begin with a press on the card, so pointer
-   * travel is the only thing separating "open" from "move me". An empty card is
-   * also draggable now: the whole surface is the upload target, and only a press
-   * that did not travel counts as asking for a file.
+   * travel is the only thing separating "open" from "move me". The file picker
+   * is the explicit button in the empty state, never the card surface.
    */
   const handleClick = (event: MouseEvent<HTMLDivElement>) => {
     const start = pressAt.current
     pressAt.current = null
     if (!start || Math.hypot(event.clientX - start.x, event.clientY - start.y) > 4) return
+    // The second click of a double click belongs to the title rename.
+    if (event.detail > 1) return
 
     const target = event.target as HTMLElement | null
     if (!target) return
@@ -145,13 +145,9 @@ export function VideoNode(props: NodeProps) {
       return
     }
 
-    // The border is the workbench gesture on every node; an empty card only
-    // asks for a file when the click lands on its face.
-    if (!node?.data?.previewUrl && !target.closest('[data-node-frame]')) {
-      void media.browse()
-      return
-    }
-
+    // Every click that is not a control opens the workbench, empty or not. The
+    // file picker is the explicit button in the empty state, so the card has no
+    // invisible upload region and no thin border to aim at.
     toggleDetails()
   }
 
@@ -170,6 +166,7 @@ export function VideoNode(props: NodeProps) {
     const start = pressAt.current
     pressAt.current = null
     if (!start || Math.hypot(event.clientX - start.x, event.clientY - start.y) > 4) return
+    if (event.detail > 1) return
 
     event.preventDefault()
     event.stopPropagation()
@@ -279,7 +276,6 @@ export function VideoNode(props: NodeProps) {
       // not it already holds one.
       onFileDrop={(file) => void media.accept(file)}
       onClick={handleClick}
-      frameClick
       headerRight={
         <div className="flex items-center gap-0.5">
           {hasVideo ? (
@@ -457,8 +453,9 @@ export function VideoNode(props: NodeProps) {
                 <span className="text-[10px] tabular-nums text-ink-3">
                   {output.width}×{output.height}
                 </span>
-                {/* A hint, not a control: the whole empty surface is the target,
-                    so a drag starting here still moves the node. */}
+                <EmptyPickButton onClick={() => void media.browse()} />
+                {/* A hint, not a control: the whole empty surface opens the
+                    workbench, and a drag starting here still moves the node. */}
                 <span className="rounded px-1 text-[10px] text-ink-3">
                   {t('video.dropOrPick')}
                 </span>

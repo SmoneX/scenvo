@@ -453,7 +453,7 @@
 }
 
 /* Read-only mode: no drag affordances, but nodes stay selectable so the
-   inspector and the outline still work. */
+   inspector still works. */
 .is-readonly .scenvo-node {
   cursor: default;
 }

@@ -19,7 +19,6 @@ interface PersistedUi {
   theme: Theme
   libraryOpen: boolean
   inspectorOpen: boolean
-  outlineOpen: boolean
   snapEnabled: boolean
   edgesVisible: boolean
   inspectorWidth: number
@@ -69,7 +68,6 @@ interface UiStore {
   theme: Theme
   libraryOpen: boolean
   inspectorOpen: boolean
-  outlineOpen: boolean
   helpOpen: boolean
   searchOpen: boolean
   /** When true the canvas is a viewer: no edits, no drags, no generation. */
@@ -86,7 +84,6 @@ interface UiStore {
   toggleTheme: () => void
   setLibraryOpen: (open: boolean) => void
   setInspectorOpen: (open: boolean) => void
-  setOutlineOpen: (open: boolean) => void
   setHelpOpen: (open: boolean) => void
   setSearchOpen: (open: boolean) => void
   setReadOnly: (readOnly: boolean) => void
@@ -105,7 +102,6 @@ export const useUiStore = create<UiStore>((set, get) => ({
   theme: persisted.theme ?? 'dark',
   libraryOpen: persisted.libraryOpen ?? true,
   inspectorOpen: persisted.inspectorOpen ?? false,
-  outlineOpen: persisted.outlineOpen ?? false,
   helpOpen: false,
   searchOpen: false,
   readOnly: false,
@@ -138,11 +134,6 @@ export const useUiStore = create<UiStore>((set, get) => ({
   setHelpOpen: (helpOpen) => set({ helpOpen }),
 
   setSearchOpen: (searchOpen) => set({ searchOpen }),
-
-  setOutlineOpen: (outlineOpen) => {
-    set({ outlineOpen })
-    persist(get())
-  },
 
   setReadOnly: (readOnly) => set({ readOnly }),
 
@@ -180,7 +171,6 @@ function persist(state: UiStore): void {
     theme: state.theme,
     libraryOpen: state.libraryOpen,
     inspectorOpen: state.inspectorOpen,
-    outlineOpen: state.outlineOpen,
     snapEnabled: state.snapEnabled,
     edgesVisible: state.edgesVisible,
     inspectorWidth: state.inspectorWidth,

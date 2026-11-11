@@ -13,7 +13,6 @@ import { HelpDialog } from '@/components/HelpDialog'
 import { Inspector } from '@/components/Inspector'
 import { LibraryPanel } from '@/components/LibraryPanel'
 import { NodeNavigator, useNodeStepping } from '@/components/NodeNavigator'
-import { OutlinePanel } from '@/components/OutlinePanel'
 import { ResizeHandle } from '@/components/ResizeHandle'
 import { SearchPalette } from '@/components/SearchPalette'
 import { StatusBar } from '@/components/StatusBar'
@@ -224,8 +223,6 @@ export function App() {
       <TopBar />
 
       <div className="flex min-h-0 flex-1">
-        <OutlinePanel />
-
         <main className="relative min-w-0 flex-1">
           <Canvas
             onUnsupportedDrop={(fileName) =>

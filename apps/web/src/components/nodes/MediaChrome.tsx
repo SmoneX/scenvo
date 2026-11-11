@@ -24,6 +24,29 @@ import { KIND_COLOR } from './NodeShell'
 /** Gap between the node and a floating panel, in CSS pixels. */
 const PANEL_GAP = 10
 
+/**
+ * The only way into a file dialog from an empty card.
+ *
+ * Clicking an empty card now opens its workbench, so the upload target has to
+ * be explicit. The button keeps `nodrag`: a press that turns into a drag must
+ * move the node, not start a file pick.
+ */
+export function EmptyPickButton({ onClick }: { onClick: () => void }) {
+  const { t } = useI18n()
+  return (
+    <button
+      type="button"
+      data-empty-pick
+      className="nodrag rounded border border-line bg-surface-2 px-2.5 py-1 text-[10.5px]
+        font-medium text-ink-2 transition-colors hover:border-line-strong hover:bg-surface-3
+        hover:text-ink-1"
+      onClick={onClick}
+    >
+      {t('node.upload')}
+    </button>
+  )
+}
+
 export function ReferenceStrip({ references }: { references: NodeReference[] }) {
   if (references.length === 0) return null
 
