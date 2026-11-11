@@ -943,6 +943,84 @@ function CanvasInner({ onUnsupportedDrop }: CanvasProps) {
     }))
   }, [createFromDrop, doc, quickAdd, t])
 
+  /**
+   * Port proximity.
+   *
+   * A port is a 20px ring, so the last few pixels before it decide whether a
+   * wire starts. Tracking the pointer over the canvas lets every port lean
+   * toward it and light up before it is actually reached; the existing hover
+   * glow and ping still take over once the pointer arrives. Work is throttled
+   * to one frame and measured in screen space, so zoom needs no special case.
+   */
+  const rootRef = useRef<HTMLDivElement | null>(null)
+  useEffect(() => {
+    const root = rootRef.current
+    if (!root) return
+
+    const NEAR = 34
+    const PULL = 3
+    const INTERVAL = 32
+    let last = 0
+    let x = 0
+    let y = 0
+
+    const reset = (handle: HTMLElement) => {
+      handle.classList.remove('is-near')
+      handle.style.removeProperty('--pull-x')
+      handle.style.removeProperty('--pull-y')
+    }
+
+    const update = () => {
+      for (const handle of root.querySelectorAll<HTMLElement>('.scenvo-port')) {
+        const rect = handle.getBoundingClientRect()
+        const dx = x - (rect.left + rect.width / 2)
+        const dy = y - (rect.top + rect.height / 2)
+        const distance = Math.hypot(dx, dy)
+
+        if (distance > NEAR) {
+          reset(handle)
+          continue
+        }
+
+        handle.classList.add('is-near')
+        // The lean grows as the pointer approaches, capped so the ring never
+        // leaves its port.
+        const pull = (1 - distance / NEAR) * PULL
+        const divisor = distance || 1
+        handle.style.setProperty('--pull-x', `${((dx / divisor) * pull).toFixed(2)}px`)
+        handle.style.setProperty('--pull-y', `${((dy / divisor) * pull).toFixed(2)}px`)
+      }
+    }
+
+    const onMove = (event: PointerEvent) => {
+      x = event.clientX
+      y = event.clientY
+
+      // Time-based throttle rather than an animation frame: this only nudges a
+      // few decorative pixels, and pointer moves can arrive far faster than the
+      // effect could be seen.
+      const now = performance.now()
+      if (now - last < INTERVAL) return
+      last = now
+      update()
+    }
+
+    const onLeave = () => {
+      for (const handle of root.querySelectorAll<HTMLElement>('.scenvo-port.is-near')) {
+        reset(handle)
+      }
+    }
+
+    root.addEventListener('pointermove', onMove)
+    root.addEventListener('pointerleave', onLeave)
+    window.addEventListener('blur', onLeave)
+    return () => {
+      root.removeEventListener('pointermove', onMove)
+      root.removeEventListener('pointerleave', onLeave)
+      window.removeEventListener('blur', onLeave)
+    }
+  }, [])
+
   // Fit the view once on first mount so an existing project opens framed.
   const fittedRef = useRef(false)
   useEffect(() => {
@@ -961,13 +1039,13 @@ function CanvasInner({ onUnsupportedDrop }: CanvasProps) {
   const minimapNodeColor = useMemo(
     () => (node: Node) => {
       const type = (node.type ?? 'text') as NodeType
-      return KIND_COLOR[type] ?? '#7C8598'
+      return KIND_COLOR[type] ?? KIND_COLOR.group
     },
     [],
   )
 
   return (
-    <div className={`relative h-full w-full ${readOnly ? 'is-readonly' : ''}`}>
+    <div ref={rootRef} className={`relative h-full w-full ${readOnly ? 'is-readonly' : ''}`}>
       <ReactFlow
         nodes={nodes}
         edges={edgesVisible ? edges : []}
@@ -1026,7 +1104,7 @@ function CanvasInner({ onUnsupportedDrop }: CanvasProps) {
           zoomable
           nodeColor={minimapNodeColor}
           nodeStrokeWidth={0}
-          maskColor={theme === 'dark' ? 'rgba(15,17,21,.72)' : 'rgba(240,242,246,.72)'}
+          maskColor={theme === 'dark' ? 'rgba(9,9,10,.72)' : 'rgba(245,245,246,.72)'}
           style={{ width: 168, height: 112 }}
           position="bottom-right"
         />
@@ -1144,11 +1222,11 @@ function toFlowEdges(doc: ScenvoDocument, runningNodeId: string | null): Edge[] 
 
 /** Edge colour per payload kind, matching the node accents. */
 const EDGE_COLOR: Record<string, string> = {
-  text: '#8B96A8',
-  image: '#5B9DF9',
-  video: '#F2A65A',
-  audio: '#A78BFA',
-  any: '#7C8598',
+  text: KIND_COLOR.text,
+  image: KIND_COLOR.image,
+  video: KIND_COLOR.video,
+  audio: KIND_COLOR.audio,
+  any: KIND_COLOR.group,
 }
 
 /** Candidate node types for the drop-to-create palette, most likely first. */

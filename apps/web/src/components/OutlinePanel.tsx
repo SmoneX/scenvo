@@ -133,7 +133,7 @@ export function OutlinePanel() {
       {/* Orphans -------------------------------------------------------- */}
       {orphans.length > 0 && !filter ? (
         <div className="shrink-0 border-b border-line px-2 py-1.5">
-          <div className="flex items-center gap-1 text-2xs text-kind-video">
+          <div className="flex items-center gap-1 text-2xs text-ink-2">
             <AlertTriangle size={10} />
             <span>{t('outline.orphans', { count: orphans.length })}</span>
           </div>
@@ -186,7 +186,7 @@ export function OutlinePanel() {
                       <span
                         className="h-1 w-1 shrink-0 rounded-full"
                         style={{
-                          background: orphan ? '#F2A65A' : KIND_COLOR[type],
+                          background: orphan ? 'rgb(var(--ink-3))' : KIND_COLOR[type],
                         }}
                       />
                       <span className="nowrap-ellipsis flex-1 text-2xs">

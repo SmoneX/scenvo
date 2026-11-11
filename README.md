@@ -16,9 +16,10 @@ machine, and talks to an inference backend you control — a local ComfyUI
 instance.
 
 Scenvo ships no model weights and sends nothing anywhere by default. One provider
-exists today: MiniMax H3 running in ComfyUI. The boundary around it is a
-declaration rather than a fork, so a second one is data, not a branch in the
-graph code.
+exists today — ComfyUI — driving three tuned workflows: MiniMax H3 for video,
+Qwen 2.1 Turbo for image editing, and IndexTTS 2.5 for speech. The boundary
+around the provider is a declaration rather than a fork, so another backend is
+data, not a branch in the graph code.
 
 ## Why another canvas tool
 
@@ -40,14 +41,16 @@ Scenvo takes the opposite stance.
 ## What it drives
 
 Scenvo does not ship a model. It drives the ComfyUI you already run — more
-precisely, the MiniMax H3 workflow you already tuned. Pressing Generate on a
-video node submits that graph and replaces six values: prompt, aspect ratio,
-resolution, duration, steps and seed.
+precisely, the workflows you already tuned. Video nodes submit a MiniMax H3
+graph; image nodes submit Qwen 2.1 Turbo for instruction-based edits; audio nodes
+submit IndexTTS 2.5 to clone a voice from a reference recording. Each one replaces
+only the values the node owns — prompt, references, and the handful of settings
+in its panel.
 
-The graph is never rewritten in code. `scripts/extract-comfy-api.mjs` has
-ComfyUI convert it with its own `graphToPrompt()`, so your LoRAs, attention
-patches and upscaler stay exactly as you set them. Re-run the script after
-editing the workflow. See `docs/comfyui.md`.
+The graphs are never rewritten in code. `scripts/extract-comfy-api.mjs` has
+ComfyUI convert a workflow with its own `graphToPrompt()`, so your LoRAs,
+attention patches and upscaler stay exactly as you set them. Re-run the script
+after editing a workflow. See `docs/comfyui.md`.
 
 ```bash
 pnpm dev            # http://localhost:5600
@@ -79,6 +82,12 @@ headers, so a cross-origin page cannot submit a prompt.
   that cuts them on click
 - Image crop with ratio presets; producing a crop writes a new file and a new,
   already-connected node
+- Instruction-based image editing through Qwen 2.1 Turbo: the node's own picture
+  is `<image1>`, wired pictures follow, and the result lands as a new linked node
+  so the source is never overwritten
+- Audio node with waveform playback and voice cloning through IndexTTS 2.5 — the
+  voice is a wired audio node, or the clip the node already holds, with speed and
+  eight emotion presets from the panel
 - Nodes are named on creation (`图片1`, `图片2` …) by kind
 - Cycle detection, duplicate rejection and live feedback while dragging a link
 - Resize, collapse, lock, duplicate, group, z-order
@@ -217,6 +226,11 @@ Media is **not** embedded in `.scv`. The file holds asset ids; the binaries live
 the local asset store. This keeps projects small and diffable. An export that
 bundles media into a single archive is on the roadmap.
 
+Scenvo asks the browser for persistent storage so projects are not evicted when
+disk space runs low, and the status bar reports whether that promise was granted.
+Export `.scv` for a copy that lives outside the browser; the file alone does not
+carry the media.
+
 ## Architecture
 
 ```
@@ -244,19 +258,24 @@ parsing live there rather than in the UI.
 
 ## Status
 
-0.2.0 runs MiniMax H3 on a local ComfyUI end to end: you wire a prompt to a video
-node, press Generate, watch the percentage, and the finished clip lands back on the
-node.
+0.2.0 runs three ComfyUI workflows end to end: you wire a prompt to a video node,
+press Generate, watch the percentage, and the finished clip lands back on the
+node. The same loop edits pictures through Qwen 2.1 Turbo and synthesises voice
+through IndexTTS 2.5.
 
 - [x] Infinite canvas, five node types, typed connections
 - [x] Undo/redo, grouping, project persistence, `.scv` import/export
 - [x] Dark/light themes, Chinese and English
 - [x] ComfyUI execution for MiniMax H3 — text-to-video and reference-to-video,
       on nodes that ship with ComfyUI itself
+- [x] ComfyUI image editing with Qwen 2.1 Turbo — `<imageN>` references and
+      non-destructive, connected results
+- [x] ComfyUI speech with IndexTTS 2.5 — five languages, speed, eight emotion
+      presets, and a cloned voice taken from the graph
 - [x] `@图片1` references numbered the way the graph fills its own slots
 - [ ] A second provider. Nothing is planned; the boundary is there for whoever
       needs one.
-- [ ] Image tools: matting, outpainting, upscaling, erase
+- [ ] Image tools beyond instruction editing: matting, outpainting, upscaling, erase
 - [ ] Media-bundling export
 
 The canvas is deliberately narrow. No timeline, no 3D directing stage, no

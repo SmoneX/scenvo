@@ -4,11 +4,17 @@
  *
  * Video node.
  *
- * The node stays quiet until you need it: a preview stage, the prompt, and one
- * line of controls. Everything that shapes the render — aspect ratio, resolution,
- * duration, steps, seed — lives in a panel that opens on click, because eight
- * ratios and four resolutions permanently on screen is noise for the ninety
- * percent of the time you are not adjusting them.
+ * The stage is the node's default face. The prompt, the reference chips and the
+ * generate controls hang below it in a floating panel, the same way the image
+ * node's workflow panel does, because a node sitting on the canvas is mostly
+ * something to look at and everything below the picture is only needed while
+ * composing or launching a render. The node's own size never changes to make
+ * room for them.
+ *
+ * Everything that shapes the render — aspect ratio, resolution, duration, steps,
+ * seed — lives behind the 调参 button, because eight ratios and four resolutions
+ * permanently on screen is noise for the ninety percent of the time you are not
+ * adjusting them.
  *
  * One input, one output. Anything wired in is sorted by its own type and given
  * the next slot of that kind in the workflow, which is also what fixes the
@@ -21,25 +27,20 @@ import {
   ChevronsUpDown,
   Clapperboard,
   Film,
-  Image as ImageIcon,
   Loader2,
   Maximize2,
-  Music,
-  Play,
   RotateCw,
   SlidersHorizontal,
-  Trash2,
   Volume2,
   VolumeX,
   Wand2,
 } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
 import { createPortal } from 'react-dom'
 
 import {
   DURATION_PRESETS,
   LANDSCAPE_RATIOS,
-  NODE_SPECS,
   MAX_DURATION,
   MIN_DURATION,
   PORTRAIT_RATIOS,
@@ -60,6 +61,7 @@ import {
 } from '@scenvo/core'
 
 import { NodeShell, useStoreNode } from './NodeShell'
+import { FloatingPanel, JobStrip, RefThumb, ReferenceStrip } from './MediaChrome'
 import { useMediaImport } from '@/hooks/useMediaImport'
 import { collectReferences, type NodeReference } from '@/lib/references'
 import { formatDuration } from '@/lib/media'
@@ -68,40 +70,30 @@ import { cancelGeneration, submitGeneration } from '@/providers/comfy/runtime'
 import { useCanvasStore } from '@/store/canvasStore'
 import { useI18n, useUiStore } from '@/store/uiStore'
 
-/**
- * Height a video node grows to when its prompt is expanded.
- *
- * Chosen so a paragraph-length prompt fits without scrolling next to the stage
- * and the controls, rather than derived from anything — the stage above it is
- * flexible, so the extra space lands where it is useful.
- */
-const PROMPT_EXPANDED_HEIGHT = 720
-
 export function VideoNode(props: NodeProps) {
   const node = useStoreNode(props.id, 'video')
   const doc = useCanvasStore((s) => s.doc)
-  const runningNodeId = useCanvasStore((s) => s.runningNodeId)
   const updateNodeData = useCanvasStore((s) => s.updateNodeData)
   const updateVideoParams = useCanvasStore((s) => s.updateVideoParams)
   const clearGeneration = useCanvasStore((s) => s.clearGeneration)
-  const resizeNode = useCanvasStore((s) => s.resizeNode)
+  const setSelection = useCanvasStore((s) => s.setSelection)
+  // The store, not `props.selected`: React Flow only hands that prop back after
+  // its selection change has round-tripped through the canvas.
+  const isSelected = useCanvasStore((s) => s.selection.includes(props.id))
   const locale = useUiStore((s) => s.locale)
   const pushToast = useUiStore((s) => s.pushToast)
   const online = useComfyStore((s) => s.online)
   const { t } = useI18n()
   const media = useMediaImport(props.id, 'video')
+  /**
+   * The prompt and generate controls hang below the card, like the image
+   * workflow panel; the card itself is only ever the player. Closed by default,
+   * so a new node reads as a drop target first.
+   */
+  const [detailsOpen, setDetailsOpen] = useState(false)
   const [paramsOpen, setParamsOpen] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [promptExpanded, setPromptExpanded] = useState(false)
-
-  /**
-   * The node's height before the prompt was expanded.
-   *
-   * Kept so collapsing restores what the user had rather than snapping to a
-   * default they never chose — a node resized taller by hand should come back
-   * taller.
-   */
-  const heightBeforeExpand = useRef<number | null>(null)
 
   /** Where the pointer went down, so a drag is not mistaken for a click. */
   const pressAt = useRef<{ x: number; y: number } | null>(null)
@@ -111,7 +103,7 @@ export function VideoNode(props: NodeProps) {
    *
    * React Flow stops propagation on `pointerdown` to start its own drag, so a
    * handler on the node never runs — the position stayed null, the guard below
-   * saw "no movement", and dragging the node closed the panel.
+   * saw "no movement", and dragging the node folded or unfolded it.
    */
   useEffect(() => {
     const onDown = (event: PointerEvent) => {
@@ -121,13 +113,75 @@ export function VideoNode(props: NodeProps) {
     return () => window.removeEventListener('pointerdown', onDown, true)
   }, [])
 
+  /**
+   * A click opens the panel (or the file picker on an empty node); a drag must
+   * not.
+   *
+   * Selecting and dragging both begin with a press on the card, so pointer
+   * travel is the only thing separating "open" from "move me". An empty card is
+   * also draggable now: the whole surface is the upload target, and only a press
+   * that did not travel counts as asking for a file.
+   */
+  const handleClick = (event: MouseEvent<HTMLDivElement>) => {
+    const start = pressAt.current
+    pressAt.current = null
+    if (!start || Math.hypot(event.clientX - start.x, event.clientY - start.y) > 4) return
+
+    const target = event.target as HTMLElement | null
+    if (!target) return
+
+    // Controls, the panel and the settings themselves act on their own; only the
+    // card background and the header toggle the panel.
+    if (
+      target.closest(
+        'button, a, input, textarea, select, video, [role="slider"], [data-media-panel], [data-video-params-panel]',
+      )
+    ) {
+      return
+    }
+
+    if (paramsOpen) {
+      setParamsOpen(false)
+      return
+    }
+
+    // The border is the workbench gesture on every node; an empty card only
+    // asks for a file when the click lands on its face.
+    if (!node?.data?.previewUrl && !target.closest('[data-node-frame]')) {
+      void media.browse()
+      return
+    }
+
+    toggleDetails()
+  }
+
+  /**
+   * A loaded clip is also a way in.
+   *
+   * Clicking the picture opens the panel the same way clicking the card does.
+   * The native control bar along the bottom edge keeps its clicks — those are
+   * playback, not a request for settings — and `preventDefault` keeps the same
+   * click from toggling play at the same time.
+   */
+  const handleVideoClick = (event: MouseEvent<HTMLVideoElement>) => {
+    const rect = event.currentTarget.getBoundingClientRect()
+    if (event.clientY > rect.bottom - 48) return
+
+    const start = pressAt.current
+    pressAt.current = null
+    if (!start || Math.hypot(event.clientX - start.x, event.clientY - start.y) > 4) return
+
+    event.preventDefault()
+    event.stopPropagation()
+    toggleDetails()
+  }
+
   const data = (node?.data ?? {}) as VideoNodeData
   const hasVideo = Boolean(data.previewUrl)
   const params = useMemo(() => normalizeParams(data.params), [data.params])
   const output = resolveOutputSize(params.aspectRatio, params.megapixels)
   const job = data.job
   const busy = job?.status === 'queued' || job?.status === 'running'
-  const isRunningHere = runningNodeId === props.id
 
   const references = useMemo(
     () => (node ? collectReferences(doc, props.id, locale) : []),
@@ -153,50 +207,49 @@ export function VideoNode(props: NodeProps) {
   const percent =
     busy && typeof job?.progress === 'number' ? Math.round(job.progress * 100) : null
 
+  /** Grows the prompt box without touching the node's own size. */
+  const togglePrompt = () => setPromptExpanded((open) => !open)
+
+  /** Closes the panel under the card, and the settings that hang beside it. */
+  const closeDetails = () => {
+    setDetailsOpen(false)
+    setParamsOpen(false)
+  }
+
   /**
-   * Height of the preview stage, in pixels.
+   * Opens or closes the panel under the card.
    *
-   * This used to be `flex-1`, which made the stage absorb every spare pixel — so
-   * expanding the prompt grew the *video* and left the prompt at its 168px cap.
-   * The stage is now sized from the output aspect ratio and capped to a fraction
-   * of the node, so the space freed by expanding goes where the expand button is.
+   * The panel is an overlay, not part of the card: the node keeps the size it
+   * was given and the controls hang below it, the same way the image workflow
+   * panel does.
    */
-  const nodeWidth = node?.size.width ?? NODE_SPECS.video.size.width
-  const nodeHeight = node?.size.height ?? NODE_SPECS.video.size.height
-  const aspect = output.width / Math.max(1, output.height)
-  const stageHeight = Math.max(
-    96,
-    Math.min(
-      Math.round(nodeWidth / aspect),
-      // A collapsed node is mostly picture; an expanded one is mostly prompt.
-      Math.round(nodeHeight * (promptExpanded ? 0.34 : 0.52)),
-    ),
-  )
-
-  /** Grows and shrinks the node so the prompt has room to be written in. */
-  const togglePrompt = () => {
-    const target = node
-    if (!target) return
-    const expanded = !promptExpanded
-
-    if (expanded) {
-      heightBeforeExpand.current = target.size.height
-      // Enough for a long shot description plus the controls below it, and never
-      // smaller than what is already there.
-      resizeNode(props.id, {
-        width: target.size.width,
-        height: Math.max(target.size.height, PROMPT_EXPANDED_HEIGHT),
-      })
-    } else {
-      resizeNode(props.id, {
-        width: target.size.width,
-        height: heightBeforeExpand.current ?? NODE_SPECS.video.size.height,
-      })
-      heightBeforeExpand.current = null
+  const toggleDetails = () => {
+    if (detailsOpen) {
+      closeDetails()
+      return
     }
 
-    setPromptExpanded(expanded)
+    // Opening is also selecting: without it the close-on-deselect rule below
+    // would shut the panel in the same gesture.
+    if (!isSelected) setSelection([props.id])
+    setDetailsOpen(true)
   }
+
+  /**
+   * Closes the panel when attention moves elsewhere.
+   *
+   * Selecting another node, or clicking the canvas, means the prompt and
+   * controls are no longer what is being looked at — the same rule the audio
+   * node follows with its settings panel. Only the transition matters, and
+   * opening selects the node first, so opening is never mistaken for losing
+   * selection.
+   */
+  useEffect(() => {
+    if (isSelected || !detailsOpen) return
+    closeDetails()
+    // Selection is the trigger; everything else is read from the latest render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isSelected])
 
   const generate = async () => {
     setSubmitting(true)
@@ -225,57 +278,148 @@ export function VideoNode(props: NodeProps) {
       // The whole node accepts a file, so a clip can be dropped on it whether or
       // not it already holds one.
       onFileDrop={(file) => void media.accept(file)}
+      onClick={handleClick}
+      frameClick
       headerRight={
-        hasVideo ? (
+        <div className="flex items-center gap-0.5">
+          {hasVideo ? (
+            <button
+              type="button"
+              className="nodrag flex h-5 w-5 items-center justify-center rounded text-ink-2 transition-colors hover:bg-surface-2 hover:text-ink-1"
+              onClick={() => updateNodeData(props.id, { muted: !data.muted })}
+              title={data.muted ? t('video.unmute') : t('video.mute')}
+              aria-label={data.muted ? t('video.unmute') : t('video.mute')}
+            >
+              {data.muted ? <VolumeX size={10} /> : <Volume2 size={10} />}
+            </button>
+          ) : null}
           <button
             type="button"
-            className="nodrag flex h-5 w-5 items-center justify-center rounded text-ink-2 transition-colors hover:bg-black/10 hover:text-ink-1"
-            onClick={() => updateNodeData(props.id, { muted: !data.muted })}
-            title={data.muted ? t('video.unmute') : t('video.mute')}
-            aria-label={data.muted ? t('video.unmute') : t('video.mute')}
+            data-action="video-details"
+            aria-expanded={detailsOpen}
+            className={`nodrag flex h-5 w-5 items-center justify-center rounded transition-colors hover:bg-surface-2 ${
+              detailsOpen ? 'text-kind-video' : 'text-ink-2 hover:text-ink-1'
+            }`}
+            onClick={toggleDetails}
+            title={detailsOpen ? t('video.settingsHide') : t('video.settingsShow')}
+            aria-label={detailsOpen ? t('video.settingsHide') : t('video.settingsShow')}
           >
-            {data.muted ? <VolumeX size={10} /> : <Volume2 size={10} />}
+            <ChevronDown
+              size={10}
+              className={`transition-transform ${detailsOpen ? 'rotate-180' : ''}`}
+            />
           </button>
-        ) : null
+        </div>
       }
       overlay={
-        paramsOpen ? (
-          <ParamsPanel
-            params={params}
-            onChange={(patch) => updateVideoParams(props.id, patch)}
-            onClose={() => setParamsOpen(false)}
-          />
-        ) : null
+        <>
+          {detailsOpen ? (
+            <FloatingPanel
+              title={t('video.panelTitle')}
+              icon={<Film size={11} className="text-kind-video" />}
+              testId="video-details"
+              nodeId={props.id}
+              width={312}
+              placement="below"
+              onClose={closeDetails}
+              footer={
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    data-action="video-params"
+                    aria-expanded={paramsOpen}
+                    className={`nodrag flex h-7 items-center gap-1 rounded border px-1.5 text-[10px] tabular-nums transition-colors ${
+                      paramsOpen
+                        ? 'border-kind-video/60 bg-kind-video/15 text-kind-video'
+                        : 'border-line text-ink-2 hover:bg-surface-2 hover:text-ink-1'
+                    }`}
+                    onClick={() => setParamsOpen((open) => !open)}
+                    title={t('video.params')}
+                  >
+                    <SlidersHorizontal size={11} />
+                    {ratioLabel(params.aspectRatio)}
+                    <span className="text-ink-3">·</span>
+                    {params.duration}s
+                    <ChevronDown
+                      size={10}
+                      className={`transition-transform ${paramsOpen ? 'rotate-180' : ''}`}
+                    />
+                  </button>
+
+                  <button
+                    type="button"
+                    data-action="video-generate"
+                    className="nodrag flex h-7 flex-1 items-center justify-center gap-1.5 rounded
+                      bg-kind-video/15 text-[11px] font-medium text-kind-video
+                      transition-colors hover:bg-kind-video/25 disabled:opacity-50"
+                    onClick={() => void generate()}
+                    disabled={busy || submitting}
+                  >
+                    {busy || submitting ? (
+                      <Loader2 size={12} className="animate-spin" />
+                    ) : (
+                      <Wand2 size={12} />
+                    )}
+                    {/* While a render is in flight the button carries the number
+                        too: it is where the eye already is, having just been
+                        clicked. */}
+                    {busy
+                      ? percent !== null
+                        ? t('video.runningPercent', { percent })
+                        : t('video.running')
+                      : t('video.generate')}
+                  </button>
+                </div>
+              }
+            >
+              <PromptField
+                value={data.prompt ?? ''}
+                references={references}
+                expanded={promptExpanded}
+                onToggleExpanded={togglePrompt}
+                onChange={(prompt) =>
+                  updateNodeData(
+                    props.id,
+                    { prompt },
+                    { coalesceKey: `vprompt:${props.id}`, label: 'Edit prompt' },
+                  )
+                }
+              />
+
+              {references.length > 0 ? (
+                <div className="mt-1.5">
+                  <ReferenceStrip references={references} />
+                </div>
+              ) : null}
+
+              {job ? (
+                <div className="mt-1.5">
+                  <JobStrip
+                    job={job}
+                    online={online}
+                    percent={percent}
+                    onCancel={() => job.promptId && void cancelGeneration(job.promptId)}
+                    onClear={() => clearGeneration(props.id)}
+                  />
+                </div>
+              ) : null}
+            </FloatingPanel>
+          ) : null}
+
+          {paramsOpen ? (
+            <ParamsPanel
+              params={params}
+              onChange={(patch) => updateVideoParams(props.id, patch)}
+              onClose={() => setParamsOpen(false)}
+            />
+          ) : null}
+        </>
       }
     >
-      <div
-        className="flex h-full w-full flex-col"
-        onClick={(event) => {
-          if (!paramsOpen) return
-
-          /**
-           * Clicking the node closes the parameter panel.
-           *
-           * The `pressAt` comparison is what keeps a drag from counting: a click
-           * fires after a drag that started and ended on the same element, so
-           * without it, moving the node would dismiss the panel as a side effect.
-           */
-          const start = pressAt.current
-          if (start && Math.hypot(event.clientX - start.x, event.clientY - start.y) > 4) return
-
-          const target = event.target as HTMLElement
-          if (target.closest('[data-video-params-panel]')) return
-          if (target.closest('[data-action="video-params"]')) return
-          setParamsOpen(false)
-        }}
-      >
+      <div className="flex h-full w-full flex-col">
         {/* --- stage --------------------------------------------------- */}
         {hasVideo ? (
-          <div
-            data-video-stage
-            className="shrink-0 bg-black"
-            style={{ height: stageHeight }}
-          >
+          <div data-video-stage className="relative min-h-0 flex-1 bg-black">
             <video
               src={data.previewUrl}
               className="nodrag h-full w-full object-contain"
@@ -284,16 +428,17 @@ export function VideoNode(props: NodeProps) {
               loop={data.loop ?? true}
               playsInline
               preload="metadata"
+              onClick={handleVideoClick}
             />
           </div>
         ) : (
           <div
             data-video-stage
-            className="flex shrink-0 items-center justify-center px-2 pt-2"
-            style={{ height: stageHeight, background: 'var(--surface-2)' }}
+            className="flex min-h-0 flex-1 cursor-pointer items-center justify-center px-2 py-2"
+            style={{ background: 'rgb(var(--surface-2) / 0.6)' }}
           >
             <div
-              className="flex max-h-full items-center justify-center rounded border border-dashed border-line-strong transition-colors"
+              className="flex max-h-full items-center justify-center rounded transition-colors"
               style={{
                 aspectRatio: `${output.width} / ${output.height}`,
                 width: output.width >= output.height ? '100%' : 'auto',
@@ -301,7 +446,6 @@ export function VideoNode(props: NodeProps) {
                 maxWidth: '100%',
                 maxHeight: '100%',
                 background: 'rgba(127,127,127,.06)',
-                borderColor: isRunningHere ? '#F2A65A' : undefined,
               }}
             >
               <div className="flex flex-col items-center gap-0.5 text-center">
@@ -313,97 +457,15 @@ export function VideoNode(props: NodeProps) {
                 <span className="text-[10px] tabular-nums text-ink-3">
                   {output.width}×{output.height}
                 </span>
-                <button
-                  type="button"
-                  className="nodrag rounded px-1 text-[10px] text-ink-3 underline-offset-2 hover:text-accent hover:underline"
-                  onClick={() => void media.browse()}
-                >
+                {/* A hint, not a control: the whole empty surface is the target,
+                    so a drag starting here still moves the node. */}
+                <span className="rounded px-1 text-[10px] text-ink-3">
                   {t('video.dropOrPick')}
-                </button>
+                </span>
               </div>
             </div>
           </div>
         )}
-
-        {/* --- prompt and controls ------------------------------------- */}
-        <div
-          className={`flex min-h-0 flex-col space-y-1.5 px-2 pb-2 pt-2 ${
-            promptExpanded ? 'flex-1' : 'shrink-0'
-          }`}
-        >
-          <PromptField
-            value={data.prompt ?? ''}
-            references={references}
-            expanded={promptExpanded}
-            onToggleExpanded={togglePrompt}
-            onChange={(prompt) =>
-              updateNodeData(
-                props.id,
-                { prompt },
-                { coalesceKey: `vprompt:${props.id}`, label: 'Edit prompt' },
-              )
-            }
-          />
-
-          {references.length > 0 ? <ReferenceStrip references={references} /> : null}
-
-          {job ? (
-            <JobStrip
-              job={job}
-              online={online}
-              percent={percent}
-              onCancel={() => job.promptId && void cancelGeneration(job.promptId)}
-              onClear={() => clearGeneration(props.id)}
-            />
-          ) : null}
-
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              data-action="video-params"
-              aria-expanded={paramsOpen}
-              className={`nodrag flex h-7 items-center gap-1 rounded border px-1.5 text-[10px] tabular-nums transition-colors ${
-                paramsOpen
-                  ? 'border-kind-video/60 bg-kind-video/15 text-kind-video'
-                  : 'border-line text-ink-2 hover:bg-surface-2 hover:text-ink-1'
-              }`}
-              onClick={() => setParamsOpen((open) => !open)}
-              title={t('video.params')}
-            >
-              <SlidersHorizontal size={11} />
-              {ratioLabel(params.aspectRatio)}
-              <span className="text-ink-3">·</span>
-              {params.duration}s
-              <ChevronDown
-                size={10}
-                className={`transition-transform ${paramsOpen ? 'rotate-180' : ''}`}
-              />
-            </button>
-
-            <button
-              type="button"
-              data-action="video-generate"
-              className="nodrag flex h-7 flex-1 items-center justify-center gap-1.5 rounded
-                bg-kind-video/15 text-[11px] font-medium text-kind-video
-                transition-colors hover:bg-kind-video/25 disabled:opacity-50"
-              onClick={() => void generate()}
-              disabled={busy || submitting}
-            >
-              {busy || submitting ? (
-                <Loader2 size={12} className="animate-spin" />
-              ) : (
-                <Wand2 size={12} />
-              )}
-              {/* While a render is in flight the button carries the number too:
-                  it is where the eye already is, having just been clicked. */}
-              {busy
-                ? percent !== null
-                  ? t('video.runningPercent', { percent })
-                  : t('video.running')
-                : t('video.generate')}
-            </button>
-          </div>
-        </div>
       </div>
     </NodeShell>
   )
@@ -434,9 +496,9 @@ function mentionAtCaret(before: string): { start: number; query: string } | null
  *
  * A fixed two-line box forces a scrollbar on the very prompts these models
  * reward — a shot, a camera move, a sound clause, then references. Growing up to
- * a cap keeps a long prompt readable without letting one node swallow the
- * canvas; the expand control raises that cap and grows the node with it, for the
- * times a prompt is a paragraph and not a line.
+ * a cap keeps a long prompt readable without letting one panel swallow the
+ * screen; the expand control raises that cap, for the times a prompt is a
+ * paragraph and not a line.
  */
 function PromptField({
   value,
@@ -458,15 +520,14 @@ function PromptField({
   const [anchor, setAnchor] = useState<MentionAnchor | null>(null)
 
   // Collapsed the box follows its content up to 168px (about nine lines) and
-  // then scrolls. Expanded it stops measuring: the wrapper is `flex-1`, so the
-  // box simply fills whatever the node gives it, which is the only way the extra
-  // height ends up here instead of in the preview stage.
+  // then scrolls. Expanded it takes a fixed paragraph height, whether or not the
+  // text already fills it — that is the room the button is asking for.
   useEffect(() => {
     const element = area.current
     if (!element) return
 
     if (expanded) {
-      element.style.height = ''
+      element.style.height = '320px'
       return
     }
 
@@ -566,7 +627,7 @@ function PromptField({
   }
 
   return (
-    <div className={`relative min-h-0 ${expanded ? 'flex flex-1 flex-col' : ''}`}>
+    <div className="relative">
       <div className="mb-1 flex shrink-0 items-center justify-between">
         <span className="text-[9px] uppercase tracking-wider text-ink-3">
           {t('video.promptLabel')}
@@ -590,9 +651,7 @@ function PromptField({
         rows={2}
         className={`nodrag nowheel w-full resize-none rounded border border-line
           bg-surface-2/40 px-2 py-1 text-[11px] leading-snug text-ink-1 outline-none
-          placeholder:text-ink-3 focus:border-kind-video/70 ${
-            expanded ? 'h-full min-h-0 flex-1' : ''
-          }`}
+          placeholder:text-ink-3 focus:border-kind-video/70`}
         value={value}
         placeholder={
           references.length > 0 ? t('video.promptWithRefs') : t('video.promptPlaceholder')
@@ -692,56 +751,6 @@ interface MentionAnchor {
   bottom?: number
 }
 
-function ReferenceStrip({ references }: { references: NodeReference[] }) {
-  return (
-    <div
-      data-ref-strip
-      className="flex items-center gap-1 overflow-x-auto pb-0.5"
-      title={references.map((ref) => ref.token).join(' ')}
-    >
-      {references.map((ref) => (
-        <span
-          key={`${ref.nodeId}-${ref.token}`}
-          data-ref-chip={`${ref.kind}${ref.index}`}
-          title={ref.title}
-          className="flex shrink-0 items-center gap-1 rounded border border-line px-1 py-0.5"
-        >
-          <RefThumb reference={ref} size={18} />
-          <span className="text-[9.5px] tabular-nums text-ink-2">{ref.label}</span>
-        </span>
-      ))}
-    </div>
-  )
-}
-
-function RefThumb({ reference, size }: { reference: NodeReference; size: number }) {
-  const color =
-    reference.kind === 'image' ? '#5B9DF9' : reference.kind === 'video' ? '#F2A65A' : '#A78BFA'
-
-  if (reference.kind === 'image' && reference.previewUrl) {
-    return (
-      <img
-        src={reference.previewUrl}
-        alt=""
-        className="shrink-0 rounded-sm object-cover"
-        style={{ width: size, height: size }}
-        draggable={false}
-      />
-    )
-  }
-
-  const Icon = reference.kind === 'video' ? Film : reference.kind === 'audio' ? Music : ImageIcon
-
-  return (
-    <span
-      className="flex shrink-0 items-center justify-center rounded-sm"
-      style={{ width: size, height: size, background: `${color}26`, color }}
-    >
-      <Icon size={Math.round(size * 0.55)} />
-    </span>
-  )
-}
-
 /**
  * The parameter panel.
  *
@@ -761,13 +770,24 @@ function ParamsPanel({
 }) {
   const { t } = useI18n()
   const root = useRef<HTMLDivElement | null>(null)
+  // Placement, not the CSS property: opening right means `left: 100%`.
   const [side, setSide] = useState<'left' | 'right'>('right')
   const output = resolveOutputSize(params.aspectRatio, params.megapixels)
   const extended = isExtendedDuration(params.duration)
 
   useEffect(() => {
     const anchor = root.current?.parentElement?.getBoundingClientRect()
-    if (anchor) setSide(anchor.left > window.innerWidth * 0.62 ? 'left' : 'right')
+    if (!anchor) return
+
+    // Measured against the canvas pane, not the window: the inspector covers
+    // the window's right edge, and a panel placed there would be invisible.
+    const pane = root.current?.closest('.react-flow')?.getBoundingClientRect()
+    const rightEdge = pane?.right ?? window.innerWidth
+    const leftEdge = pane?.left ?? 0
+    const rightRoom = rightEdge - anchor.right - 10
+    const leftRoom = anchor.left - leftEdge - 10
+
+    setSide(rightRoom >= 268 || rightRoom >= leftRoom ? 'right' : 'left')
   }, [])
 
   return (
@@ -776,7 +796,12 @@ function ParamsPanel({
       data-video-params-panel
       className="nodrag nowheel absolute z-40 w-[268px] overflow-hidden rounded-lg border
         border-line bg-surface-1 shadow-float"
-      style={{ top: 34, [side]: 'calc(100% + 10px)' }}
+      style={{
+        top: 34,
+        ...(side === 'right'
+          ? { left: 'calc(100% + 10px)' }
+          : { right: 'calc(100% + 10px)' }),
+      }}
       onPointerDown={(event) => event.stopPropagation()}
       onDoubleClick={(event) => event.stopPropagation()}
     >
@@ -876,7 +901,7 @@ function ParamsPanel({
         <input
           data-duration-slider
           type="range"
-          className="h-1 w-full cursor-pointer accent-[#F2A65A]"
+          className="h-1 w-full cursor-pointer accent-[#C2C4C9]"
           min={MIN_DURATION}
           max={MAX_DURATION}
           step={1}
@@ -990,80 +1015,5 @@ function RatioChip({
       />
       {ratioLabel(ratio)}
     </button>
-  )
-}
-
-function JobStrip({
-  job,
-  online,
-  percent,
-  onCancel,
-  onClear,
-}: {
-  job: NonNullable<VideoNodeData['job']>
-  online: boolean
-  /** 0–100 while running, null otherwise. */
-  percent: number | null
-  onCancel: () => void
-  onClear: () => void
-}) {
-  const { t } = useI18n()
-
-  const tone =
-    job.status === 'failed'
-      ? 'text-kind-danger'
-      : job.status === 'done'
-        ? 'text-kind-image'
-        : 'text-kind-video'
-
-  const label =
-    job.status === 'queued' && !online
-      ? t('video.offline')
-      : job.status === 'failed'
-        ? (job.message ?? t('video.job.failed'))
-        : t(`video.job.${job.status}`)
-
-  return (
-    <div
-      data-job-strip
-      data-job-status={job.status}
-      className="flex items-center gap-1.5 rounded bg-surface-2/60 px-1.5 py-1"
-    >
-      {job.status === 'running' || job.status === 'queued' ? (
-        <Loader2 size={11} className={`shrink-0 animate-spin ${tone}`} />
-      ) : job.status === 'done' ? (
-        <Play size={11} className={`shrink-0 ${tone}`} />
-      ) : (
-        <span className={`h-1.5 w-1.5 shrink-0 rounded-full bg-current ${tone}`} />
-      )}
-      <span className={`nowrap-ellipsis flex-1 text-[9.5px] ${tone}`}>{label}</span>
-      {percent !== null ? (
-        <span
-          data-job-percent
-          className="shrink-0 font-mono text-[10px] tabular-nums text-kind-video"
-        >
-          {percent}%
-        </span>
-      ) : null}
-      {job.status === 'queued' || job.status === 'running' ? (
-        <button
-          type="button"
-          className="nodrag shrink-0 rounded px-1 text-[9px] text-ink-3 transition-colors hover:text-kind-danger"
-          onClick={onCancel}
-        >
-          {t('action.cancel')}
-        </button>
-      ) : (
-        <button
-          type="button"
-          className="nodrag shrink-0 rounded p-0.5 text-ink-3 transition-colors hover:text-kind-danger"
-          onClick={onClear}
-          title={t('video.clearJob')}
-          aria-label={t('video.clearJob')}
-        >
-          <Trash2 size={10} />
-        </button>
-      )}
-    </div>
   )
 }

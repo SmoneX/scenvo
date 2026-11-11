@@ -15,24 +15,18 @@
  * reaches any more (a removed reference leaves its loader behind).
  */
 
-import type { AspectRatio, VideoGenerationParams } from '@scenvo/core'
+import { randomSeed, type AspectRatio, type VideoGenerationParams } from '@scenvo/core'
+
+import {
+  findOne,
+  loadMedia,
+  pruneUnreachable,
+  upstream,
+  type ApiGraph,
+  type UploadedMedia,
+} from './apiGraph'
 
 import template from './workflows/minimax-h3.api.json'
-
-type ApiNode = {
-  class_type: string
-  inputs: Record<string, unknown>
-}
-
-type ApiGraph = Record<string, ApiNode>
-
-/** A media file already sitting in ComfyUI's input directory. */
-export interface UploadedMedia {
-  /** Name as returned by ComfyUI, possibly relative to a subfolder. */
-  name: string
-  subfolder?: string
-  kind: 'image' | 'video' | 'audio'
-}
 
 export interface BuildOptions {
   params: VideoGenerationParams
@@ -66,19 +60,6 @@ export interface H3Anchors {
   seedInput: string
   duration: string
   output: string
-}
-
-function findOne(graph: ApiGraph, classType: string): string | null {
-  for (const [id, node] of Object.entries(graph)) {
-    if (node.class_type === classType) return id
-  }
-  return null
-}
-
-/** Follows an input link to the node that feeds it. */
-function upstream(graph: ApiGraph, nodeId: string, input: string): string | null {
-  const link = graph[nodeId]?.inputs?.[input]
-  return Array.isArray(link) && typeof link[0] === 'string' ? link[0] : null
 }
 
 export function resolveAnchors(graph: ApiGraph): H3Anchors {
@@ -123,73 +104,9 @@ export function resolveAnchors(graph: ApiGraph): H3Anchors {
   return { main, prompt, aspect, steps, seed, seedInput, duration: duration ?? main, output }
 }
 
-/**
- * Removes every node not reachable from the output.
- *
- * A dropped reference leaves its loader behind, and ComfyUI validates every node
- * it is given — a LoadImage pointing at a file that is no longer uploaded fails
- * the whole run, even though nothing reads it.
- */
-export function pruneUnreachable(graph: ApiGraph, keepFrom: string): ApiGraph {
-  const keep = new Set<string>()
-  const stack = [keepFrom]
-
-  while (stack.length > 0) {
-    const id = stack.pop() as string
-    if (keep.has(id)) continue
-    keep.add(id)
-    const node = graph[id]
-    if (!node) continue
-    for (const value of Object.values(node.inputs ?? {})) {
-      if (Array.isArray(value) && typeof value[0] === 'string') stack.push(value[0])
-    }
-  }
-
-  const pruned: ApiGraph = {}
-  for (const [id, node] of Object.entries(graph)) {
-    if (keep.has(id)) pruned[id] = node
-  }
-  return pruned
-}
-
 /** Node ids for injected reference loaders, kept clear of the template's. */
 function referenceNodeId(prefix: string, index: number): string {
   return `scenvo_${prefix}_${index + 1}`
-}
-
-/**
- * The nodes that put one media file into the graph, and the output to wire from.
- *
- * Only nodes shipped with ComfyUI are used. The video path is two nodes because
- * the conditioning slot wants an IMAGE batch, not a video: `LoadVideo` opens the
- * container and `GetVideoComponents` decodes it into frames. Its first output is
- * exactly that batch; the audio track is deliberately left unconnected, because
- * a video's own soundtrack feeds a *separate* reference slot that the model has
- * to be told to use.
- */
-function referenceNodes(
-  media: UploadedMedia,
-  id: string,
-): { nodes: ApiGraph; source: [string, number] } {
-  const path = media.subfolder ? `${media.subfolder}/${media.name}` : media.name
-
-  if (media.kind === 'image') {
-    return { nodes: { [id]: { class_type: 'LoadImage', inputs: { image: path } } }, source: [id, 0] }
-  }
-
-  if (media.kind === 'video') {
-    const loader = `${id}_file`
-    return {
-      nodes: {
-        [loader]: { class_type: 'LoadVideo', inputs: { file: path } },
-        [id]: { class_type: 'GetVideoComponents', inputs: { video: [loader, 0] } },
-      },
-      // Output 0 is the IMAGE batch the reference slot expects.
-      source: [id, 0],
-    }
-  }
-
-  return { nodes: { [id]: { class_type: 'LoadAudio', inputs: { audio: path } } }, source: [id, 0] }
 }
 
 export interface BuiltPrompt {
@@ -244,9 +161,9 @@ export function buildH3Prompt(options: BuildOptions): BuiltPrompt {
     sampler.inputs.transition_step = Math.max(1, params.steps - 1)
   }
 
-  if (params.seed !== null && params.seed !== undefined) {
-    graph[anchors.seed]!.inputs[anchors.seedInput] = params.seed
-  }
+  // A null seed means "surprise me", so it is resolved here rather than leaving
+  // the template's own seed in place — that would make every run identical.
+  graph[anchors.seed]!.inputs[anchors.seedInput] = params.seed ?? randomSeed()
 
   if (options.filenamePrefix) {
     graph[anchors.output]!.inputs.filename_prefix = options.filenamePrefix
@@ -271,7 +188,7 @@ export function buildH3Prompt(options: BuildOptions): BuiltPrompt {
           : `ref_audios.ref_audio_${index}`
 
     const id = referenceNodeId(media.kind, index)
-    const built = referenceNodes(media, id)
+    const built = loadMedia(media, id)
     Object.assign(graph, built.nodes)
     mainInputs[slot] = built.source
   }

@@ -41,7 +41,7 @@ export function HardwarePanel() {
         return (
           <div key={device.name} data-device={device.name}>
             <div className="mb-1 flex items-center gap-1.5">
-              <Cpu size={11} className="shrink-0 text-kind-video" />
+              <Cpu size={11} className="shrink-0 text-ink-2" />
               <span className="nowrap-ellipsis flex-1 text-[10px] text-ink-1" title={device.name}>
                 {device.name.replace(/^cuda:\d+\s*/, '')}
               </span>
@@ -107,7 +107,7 @@ function Bar({ ratio, danger, label }: { ratio: number; danger: boolean; label: 
       aria-valuemax={100}
     >
       <div
-        className={`h-full transition-[width] duration-500 ${danger ? 'bg-kind-danger' : 'bg-kind-video'}`}
+        className={`h-full transition-[width] duration-500 ${danger ? 'bg-kind-danger' : 'bg-accent'}`}
         style={{ width: `${percent}%` }}
       />
     </div>

@@ -1,18 +1,32 @@
 # Connecting ComfyUI
 
-Scenvo does not ship a video model. It drives one that you already have.
+Scenvo does not ship a model. It drives the ones you already have.
 
 The contract is a workflow file: you build and tune the graph in ComfyUI, Scenvo
-converts it to API format, and from then on a click on a video node submits that
-graph with a handful of values replaced.
+converts it to API format, and from then on a click on a node submits that graph
+with a handful of values replaced.
+
+Three workflows ship with the canvas:
+
+| Node | Workflow | Template | What it does |
+| --- | --- | --- | --- |
+| video | MiniMax H3 | `minimax-h3.api.json` | text- and reference-to-video, with `@图片1` / `@视频1` / `@音频1` references |
+| image | Qwen 2.1 Turbo, nine steps | `qwen-image-edit.api.json` | edit, outpaint, object removal and masked repaint, with `<image1>`, `<image2>` … references |
+| audio | IndexTTS 2.5 | `indextts-2.5.api.json` | speech synthesis that clones the voice of a reference recording |
+
+They share one bridge ([`providers/comfy/runtime.ts`](../apps/web/src/providers/comfy/runtime.ts)):
+upload references, build the graph, queue it, follow progress, download the
+result, attach it to a node.
+
 
 ## Why the workflow is not rebuilt in TypeScript
 
-A H3 graph is not four nodes. The reference workflow used here is a hundred nodes
-in the editor and twenty-nine in API form: two LoRAs, a block-sparse attention
-patch, a sigma shift, a chunked feed-forward wrapper, a self-lifting two-stage
-sampler and its upscaler. Rebuilding that in code would mean re-deriving every
-one of those decisions, and every ComfyUI-side tweak would have to be ported.
+A tuned graph is not four nodes. The H3 video workflow used here is a hundred
+nodes in the editor and twenty-nine in API form: two LoRAs, a block-sparse
+attention patch, a sigma shift, a chunked feed-forward wrapper, a self-lifting
+two-stage sampler and its upscaler. Rebuilding that in code would mean
+re-deriving every one of those decisions, and every ComfyUI-side tweak would
+have to be ported. The Qwen and IndexTTS templates are shipped the same way.
 
 So the graph stays yours. `scripts/extract-comfy-api.mjs` opens a running
 ComfyUI, loads your workflow, and calls the *same* `graphToPrompt()` the Queue
@@ -23,6 +37,9 @@ node scripts/extract-comfy-api.mjs \
   "$COMFYUI/user/default/workflows/your-workflow.json" \
   apps/web/src/providers/comfy/workflows/minimax-h3.api.json
 ```
+
+The same command writes any of the three shipped templates — point the second
+argument at `qwen-image-edit.api.json` or `indextts-2.5.api.json` instead.
 
 Re-run it whenever you edit the workflow. Nothing else needs to change: the
 values Scenvo owns are found by node class, not by node id, so a re-export that
@@ -43,6 +60,18 @@ renumbers everything still works.
 Everything else — sampler, scheduler, LoRA strengths, `ref_image_size`, the
 upscaler, the encoder settings — is untouched.
 
+A video node's card is only ever the player. The prompt, the reference chips, the
+job strip and the generate controls hang below it in a panel, the same way the
+image workflow panel does: clicking the header (without dragging) opens it,
+clicking again closes it, dragging the node never toggles it, and selecting
+another node (or the empty canvas) closes it. The node itself never resizes to
+make room — the panel floats over the canvas, so folding it leaves the card
+exactly as it was, and expanding the prompt raises the box inside the panel
+instead of growing the node. An empty node shows a drop target printing the
+output size; a click (not a drag) on it asks for a clip. The parameter panel
+behind the 调参 button is separate: that button toggles it, and a click elsewhere
+on the node closes it.
+
 ### Two adjustments made on the way in
 
 - **`transition_step` follows the step count.** The sampler hands over to the
@@ -53,6 +82,122 @@ upscaler, the encoder settings — is untouched.
 - **Unreachable nodes are dropped.** A reference you removed in Scenvo leaves its
   `LoadImage` behind in the template. ComfyUI validates every node it is given,
   including orphans, so those are pruned before submission.
+
+## Image workflows (Qwen 2.1 Turbo, nine steps)
+
+The image node's workflow panel submits `qwen-image-edit.api.json` in one of four
+modes — edit, outpaint, remove, inpaint — all on the template's own turbo chain:
+the nine-step sigma schedule, euler, cfg 1. A click on the node opens the panel
+directly beneath it and a click on another node (or the same one) closes it;
+selecting anything else closes it too. The node's own picture is the first
+reference and wired images follow in connection order, so the prompt addresses
+them as `<image1>`, `<image2>` … — the convention the workflow's own example
+prompts use.
+
+| Control | Where it lands in the graph |
+| --- | --- |
+| Prompt | `TextEncodeQwenImage21.prompt` |
+| Resolution | `TextEncodeQwenImage21.resolution` — square-equivalent pixels, or 0 to keep each reference at its own size |
+| References | `images.image_1` … `images.image_16` on the text encoder |
+| Outpaint border | `ImagePadForOutpaint.left/top/right/bottom`, in pixels on an 8px grid |
+| Mask | An uploaded white-on-black PNG, read through `ImageToMask` (red channel) |
+
+The output latent takes the first reference's aspect ratio, which is why the
+panel has no ratio control: the source picture already decides the frame. An
+edit is non-destructive. The source keeps its picture, prompt and settings, and
+the result arrives as a new image node wired to it, so the two can be compared
+and the result edited again.
+
+### The four modes
+
+- **Edit** (`QwenEdit`) sends the source and the wired references straight to
+  the text encoder. The latent comes from the encoder's own output, so the whole
+  picture can change.
+- **Outpaint** (`QwenOutpaint`) grows the canvas with `ImagePadForOutpaint`. Its
+  gray fill is the border and its second output is the matching mask. The padded
+  frame is scaled to the encoder's working size, VAE-encoded, and only the border
+  is denoised (`SetLatentNoiseMask`); afterwards the original interior is pasted
+  back through the inverted border mask (`InvertMask` → `CropMask` →
+  `ImageCompositeMasked`), so the untouched pixels are the untouched pixels. The
+  panel shows the resulting canvas size and refuses a run with every side at
+  zero.
+- **Remove** (`QwenRemove`) paints the area to delete. The painted mask is
+  thresholded to a solid marker and a green copy of the picture is composited
+  over it with `ImageCompositeMasked`; the prompt then asks for the green area to
+  be removed, which is the convention the community workflow used. A slightly
+  grown copy of the mask feeds `SetLatentNoiseMask`, so the denoise covers the
+  feathered brush edge instead of leaving a tinted rim.
+- **Inpaint** (`QwenInpaint`) is the same pipeline without the green overlay: the
+  prompt describes what should appear in the painted area.
+
+Masked modes do not apply their mask to the text encoder's latent. That latent is
+all zeros by design — this model rebuilds the whole frame from its references —
+and a noise mask on zeros keeps zeros outside the paint, which decodes to a flat
+beige frame. The graph instead runs `VAEEncode` on a copy of the picture scaled to
+the encoder's working size (`ImageScale`), masks that real latent, and composites
+the untouched original back over the decoded result. This is the crop/restore
+idea of the community workflow, rebuilt from stock nodes.
+
+Painting happens on the picture itself. The overlay is capped at 1600px on its
+long side — enough for the node's size — while the saved mask is a full-size
+white-on-black PNG in the asset store: strokes are blurred slightly before that
+flattening so the repaint edge is feathered instead of a hard rectangle. The mask
+follows its asset, survives a reload, and is cleared when the node receives a
+different picture.
+
+`ImagePadForOutpaint`, `ImageScale`, `VAEEncode`, `SetLatentNoiseMask`,
+`ThresholdMask`, `GrowMask`, `InvertMask`, `CropMask`, `MaskToImage`,
+`ImageToMask`, `ImageCompositeMasked`, `GetImageSize` and `EmptyImage` all ship
+with ComfyUI. The community workflow's third-party nodes are not delivered and not
+needed.
+
+The template needs the consistency LoRA it names
+(`Qwen2.1 一致性 LoRA` or a compatible replacement), the Qwen 2.1 Turbo
+UNet, the `qwen3vl_8b` text encoder and the Qwen 2.1 VAE. All four loaders are
+stock nodes; point them at your own filenames if yours differ.
+
+## Speech (IndexTTS 2.5)
+
+The audio node's synthesis panel submits `indextts-2.5.api.json`. Clicking the
+node (without dragging) opens the panel directly beneath it, and clicking the
+node again closes it; selecting anything else also closes it. Moving or creating
+the node never opens the panel. The node has one input, labelled `Text / Audio`:
+a wire from a text node supplies the line, a wire from an audio node supplies the
+voice, and the graph tells them apart by the source node's type.
+
+| Control | Where it lands in the graph |
+| --- | --- |
+| Text | `IndexTTS2_5Node.text` |
+| Language | `IndexTTS2_5Node.language` — `zh`, `en`, `ja`, `es`, `ar` |
+| Speed | `IndexTTS2_5Node.duration_factor` — the slider's multiplier inverted (1.25× speed → 0.8) |
+| Emotion | `IndexTTS2_5Node.emo_vector` — eight one-hot values in the node's fixed order |
+| Emotion strength | `IndexTTS2_5Node.emo_alpha` — 0–1 |
+| Seed | `IndexTTS2_5Node.seed` |
+| Voice | `IndexTTS2_5Node.reference_audio` — a `LoadAudio` injected from the voice node |
+
+IndexTTS clones a voice, so a reference recording is mandatory. A wired audio
+node wins; otherwise the node's current clip is used, which is what "say this
+again in the voice already here" means. The finished clip replaces the node's
+audio in place.
+
+The panel's reference picker writes into that graph rather than into the node
+being generated: the first pick creates an audio node to the left and wires it
+in, and a later pick reloads that same node. Keeping the recording separate is
+what lets you re-synthesise without the previous take becoming the new voice.
+
+Emotion is `auto` by default, which sends neither input and lets the model take
+the mood from the recording. Choosing a preset writes the one-hot vector — the
+order is happy, angry, sad, afraid, disgusted, melancholic, surprised, calm, and
+it is positional, so the vector is the only thing that should ever be edited.
+
+Sample rate, output format and pitch are not exposed because the node accepts
+none of them: the template ends in `SaveAudioMP3` at 320 kbps and the model picks
+its own sample rate. The panel states the fixed output instead of offering
+controls that would do nothing.
+
+This is the only one of the three templates that needs `custom_nodes/`: install
+`ComfyUI-IndexTTS-2.5` for `IndexTTS2_5Node`, plus ComfyUI's own `SaveAudioMP3`.
+The H3 and Qwen templates use stock nodes and model files only.
 
 ## Addressing ComfyUI
 
@@ -102,15 +247,34 @@ The socket is the fast path, not the only one: a poll of `/history` runs every
 five seconds as a safety net, so a dropped socket during a four-minute render
 does not leave a node stuck at "running" forever.
 
-A finished clip is downloaded through `/view`, imported into the
-content-addressed asset store, and attached to the node. The project keeps its
-renders; nothing depends on ComfyUI's output folder afterwards.
+A finished result is downloaded through `/view`, imported into the
+content-addressed asset store, and attached to the node. A clip or a voice
+replaces the node's media in place; an edited picture becomes a new linked node.
 
-## What the shipped template requires
+## Other clients, other tabs
 
-`providers/comfy/workflows/minimax-h3.api.json` uses **only nodes that ship with
-ComfyUI** — nothing from `custom_nodes/`. Install ComfyUI, put the model files
-where it expects them, and the template runs.
+ComfyUI's queue belongs to the server, not to the browser that submitted a
+prompt. The tasks tab reflects that: a prompt whose id is not on a node in this
+document, was not submitted by this session, and is not in the local task list
+appears under 其他客户端, with progress and a cancel button. Recent `/history`
+entries fill in the finished ones, capped so the panel does not become a log.
+Discovered prompts are displayed only — their outputs are not downloaded into
+this browser's asset store, because they belong to another session.
+
+Within one browser, tabs coordinate through a `BroadcastChannel` rather than the
+server. Saving posts the project id; a tab showing the same project reloads the
+copy just written, but only if it has no unsaved edits. Task progress is mirrored
+so both panels agree. Nothing leaves the machine, and no tab loses unsaved work
+to another tab's save.
+The project keeps its renders; nothing depends on ComfyUI's output folder
+afterwards.
+
+## What the shipped templates require
+
+`providers/comfy/workflows/*.api.json` name specific model files. None are
+bundled — the repository ships no weights. The H3 template uses **only nodes that
+ship with ComfyUI**. Install ComfyUI, put the model files where it expects them,
+and the template runs.
 
 - **ComfyUI 0.39 or newer.** `MiniMaxH3ReferenceToVideo`, `BlockSparseAttention`,
   `ModelAttentionBackend` and the `Text` primitive are all `comfy_extras` nodes,

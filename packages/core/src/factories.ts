@@ -8,7 +8,9 @@
 
 import { nanoid } from 'nanoid'
 
+import { DEFAULT_AUDIO_PARAMS } from './audioGeneration.js'
 import { DEFAULT_VIDEO_PARAMS } from './generation.js'
+import { DEFAULT_IMAGE_PARAMS } from './imageGeneration.js'
 import { NODE_SPECS } from './ports.js'
 import type {
   AudioNodeData,
@@ -44,7 +46,11 @@ function defaultData(type: NodeType): NodeData {
     case 'text':
       return { text: '' } satisfies TextNodeData
     case 'image':
-      return { fit: 'contain', alt: '' } satisfies ImageNodeData
+      return {
+        fit: 'contain',
+        alt: '',
+        params: { ...DEFAULT_IMAGE_PARAMS },
+      } satisfies ImageNodeData
     case 'video':
       return {
         muted: true,
@@ -53,7 +59,7 @@ function defaultData(type: NodeType): NodeData {
         params: { ...DEFAULT_VIDEO_PARAMS },
       } satisfies VideoNodeData
     case 'audio':
-      return { volume: 1 } satisfies AudioNodeData
+      return { volume: 1, params: { ...DEFAULT_AUDIO_PARAMS } } satisfies AudioNodeData
     case 'script':
       return { synopsis: '', shots: [] } satisfies ScriptNodeData
     case 'group':

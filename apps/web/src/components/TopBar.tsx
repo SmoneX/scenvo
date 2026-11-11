@@ -4,15 +4,17 @@
  *
  * Top bar: project identity, node creation, history and view controls.
  *
- * Grouped left-to-right by how often each control is used: identity, create,
- * history, then file operations, then view and preferences. Dividers mark the
- * groups so the bar reads as four clusters rather than a row of icons.
+ * Floating, like the left rail, instead of a docked strip: the canvas is the
+ * product, so the chrome sits on top of it in clusters — identity and creation
+ * on the left, history, files, view and preferences on the right. The pills
+ * wrap when the window narrows.
  */
 
 import {
   Clapperboard,
   Download,
   Eye,
+  FilePlus2,
   Film,
   FolderPlus,
   Image as ImageIcon,
@@ -32,7 +34,7 @@ import {
   Upload,
   Wand2,
 } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 
 import { NODE_SPECS, type NodeType } from '@scenvo/core'
 
@@ -49,6 +51,15 @@ const CREATE_ORDER: { type: NodeType; icon: typeof Type; label: string }[] = [
   { type: 'audio', icon: Music, label: 'node.audio' },
   { type: 'script', icon: Clapperboard, label: 'node.script' },
 ]
+
+/** Shared shell for every floating cluster, matching the left rail. */
+const PILL =
+  'pointer-events-auto flex items-center gap-0.5 rounded-2xl border border-line ' +
+  'bg-surface-1/90 p-1.5 shadow-[0_20px_50px_-32px_rgba(0,0,0,.95)] backdrop-blur-md'
+
+function PillDivider() {
+  return <span aria-hidden className="mx-0.5 h-4 w-px bg-line" />
+}
 
 export function TopBar() {
   const { t, locale, setLocale } = useI18n()
@@ -76,10 +87,30 @@ export function TopBar() {
   const saving = useProjectStore((s) => s.saving)
   const importDocument = useProjectStore((s) => s.importDocument)
   const saveCurrent = useProjectStore((s) => s.saveCurrent)
+  const createProject = useProjectStore((s) => s.createProject)
 
   const [name, setName] = useState(doc.meta.name)
   const [editingName, setEditingName] = useState(false)
   const nameRef = useRef<HTMLInputElement | null>(null)
+  const [brandOpen, setBrandOpen] = useState(false)
+  const brandRef = useRef<HTMLDivElement | null>(null)
+
+  useEffect(() => {
+    if (!brandOpen) return
+
+    const onPointerDown = (event: PointerEvent) => {
+      if (!brandRef.current?.contains(event.target as Node)) setBrandOpen(false)
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setBrandOpen(false)
+    }
+    window.addEventListener('pointerdown', onPointerDown)
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown)
+      window.removeEventListener('keydown', onKeyDown)
+    }
+  }, [brandOpen])
 
   useEffect(() => {
     if (!editingName) setName(doc.meta.name)
@@ -142,34 +173,81 @@ export function TopBar() {
   }
 
   return (
-    <header className="flex h-11 shrink-0 items-center gap-2 border-b border-line bg-surface-1 px-2.5">
-      {/* Identity ------------------------------------------------------- */}
-      <div className="flex min-w-0 items-center gap-2">
-        <div className="flex h-6 w-6 shrink-0 items-center justify-center">
-          <svg viewBox="0 0 64 64" className="h-6 w-6" aria-hidden>
-            <rect width="64" height="64" rx="14" fill="#16181D" />
-            <path
-              d="M19 45 C 19 31, 45 35, 45 21"
-              stroke="#5B9DF9"
-              strokeWidth="4"
-              fill="none"
-              strokeLinecap="round"
-            />
-            <circle cx="19" cy="45" r="5.5" fill="#4ECBB0" />
-            <circle cx="45" cy="21" r="5.5" fill="#F2A65A" />
-            <circle cx="32" cy="32.5" r="3" fill="#A78BFA" />
-          </svg>
+    <header
+      className="pointer-events-none absolute inset-x-0 top-0 z-40 flex flex-wrap items-start
+        justify-between gap-2 p-3"
+    >
+      {/* Identity and node creation ------------------------------------- */}
+      <div className={`${PILL} min-w-0`}>
+        <div ref={brandRef} className="relative flex shrink-0 items-center">
+          <button
+            type="button"
+            data-action="brand-menu"
+            aria-haspopup="menu"
+            aria-expanded={brandOpen}
+            className={`flex h-7 w-7 items-center justify-center rounded-lg transition-colors
+              hover:bg-surface-2 ${brandOpen ? 'bg-surface-2' : ''}`}
+            onClick={() => setBrandOpen((open) => !open)}
+            title={t('brand.menu')}
+            aria-label={t('brand.menu')}
+          >
+            <svg viewBox="0 0 64 64" className="h-6 w-6" aria-hidden>
+              <rect width="64" height="64" rx="14" fill="#0A0A0B" />
+              <path
+                d="M19 45 C 19 31, 45 35, 45 21"
+                stroke="#EDEDF0"
+                strokeWidth="4"
+                fill="none"
+                strokeLinecap="round"
+              />
+              <circle cx="19" cy="45" r="5.5" fill="#9A9CA2" />
+              <circle cx="45" cy="21" r="5.5" fill="#707278" />
+              <circle cx="32" cy="32.5" r="3" fill="#C2C4C9" />
+            </svg>
+          </button>
+
+          {brandOpen ? (
+            <div
+              role="menu"
+              data-brand-menu
+              className="absolute left-0 top-[calc(100%+8px)] z-50 w-44 rounded-xl border
+                border-line bg-surface-1/95 p-1 shadow-float backdrop-blur-md"
+            >
+              <BrandItem
+                icon={<FilePlus2 size={13} />}
+                label={t('brand.newProject')}
+                action="brand-new-project"
+                onSelect={() => {
+                  setBrandOpen(false)
+                  void createProject(t('app.untitled'))
+                  pushToast(t('toast.projectCreated'), 'success')
+                }}
+              />
+              <BrandItem
+                icon={<Upload size={13} />}
+                label={t('brand.importProject')}
+                action="brand-import-project"
+                onSelect={() => {
+                  setBrandOpen(false)
+                  void handleImport()
+                }}
+              />
+              <BrandItem
+                icon={<Download size={13} />}
+                label={t('brand.exportProject')}
+                action="brand-export-project"
+                onSelect={() => {
+                  setBrandOpen(false)
+                  handleExport()
+                }}
+              />
+            </div>
+          ) : null}
         </div>
-
-        <span className="hidden text-[13px] font-medium tracking-tight text-ink-2 sm:inline">
-          Scenvo
-        </span>
-
-        <span className="text-line-strong">/</span>
 
         <input
           ref={nameRef}
-          className={`h-6 max-w-[200px] min-w-0 rounded px-1.5 text-[12.5px] font-medium
+          className={`h-7 max-w-[180px] min-w-0 rounded-lg px-1.5 text-[12.5px] font-medium
             text-ink-1 transition-colors placeholder:text-ink-3
             ${editingName ? 'bg-surface-2 ring-1 ring-accent/60' : 'bg-transparent hover:bg-surface-2'}`}
           value={name}
@@ -189,12 +267,9 @@ export function TopBar() {
         />
 
         <SaveIndicator dirty={dirty} saving={saving} />
-      </div>
 
-      <div className="divider-x" />
+        <PillDivider />
 
-      {/* Node creation -------------------------------------------------- */}
-      <div className="flex items-center gap-0.5">
         {CREATE_ORDER.map(({ type, icon: Icon, label }) => (
           <button
             key={type}
@@ -219,169 +294,185 @@ export function TopBar() {
         </button>
       </div>
 
-      <div className="divider-x" />
+      {/* Right clusters: history/files, then view and preferences ------- */}
+      <div className="ml-auto flex flex-wrap items-start justify-end gap-2">
+        <div className={PILL}>
+          <button
+            type="button"
+            className="btn h-7 w-7 justify-center px-0"
+            onClick={undo}
+            title={t('action.undo')}
+            aria-label={t('action.undo')}
+          >
+            <Undo2 size={14} />
+          </button>
+          <button
+            type="button"
+            className="btn h-7 w-7 justify-center px-0"
+            onClick={redo}
+            title={t('action.redo')}
+            aria-label={t('action.redo')}
+          >
+            <Redo2 size={14} />
+          </button>
 
-      {/* History and layout --------------------------------------------- */}
-      <div className="flex items-center gap-0.5">
-        <button
-          type="button"
-          className="btn h-7 w-7 justify-center px-0"
-          onClick={undo}
-          title={t('action.undo')}
-          aria-label={t('action.undo')}
-        >
-          <Undo2 size={14} />
-        </button>
-        <button
-          type="button"
-          className="btn h-7 w-7 justify-center px-0"
-          onClick={redo}
-          title={t('action.redo')}
-          aria-label={t('action.redo')}
-        >
-          <Redo2 size={14} />
-        </button>
+          <button
+            type="button"
+            data-action="tidy"
+            className="btn h-7 gap-1 px-1.5"
+            onClick={handleTidy}
+            title={t('action.tidy')}
+            aria-label={t('action.tidy')}
+          >
+            <Wand2 size={13} />
+            <span className="hidden xl:inline">{t('action.tidy')}</span>
+          </button>
 
-        <span className="mx-0.5 h-4 w-px bg-line" aria-hidden />
+          <PillDivider />
 
-        <button
-          type="button"
-          data-action="tidy"
-          className="btn h-7 gap-1 px-1.5"
-          onClick={handleTidy}
-          title={t('action.tidy')}
-          aria-label={t('action.tidy')}
-        >
-          <Wand2 size={13} />
-          <span className="hidden xl:inline">{t('action.tidy')}</span>
-        </button>
-      </div>
+          <button
+            type="button"
+            className="btn h-7 w-7 justify-center px-0"
+            onClick={() => void handleImport()}
+            title={t('action.import')}
+            aria-label={t('action.import')}
+          >
+            <Upload size={13} />
+          </button>
+          <button
+            type="button"
+            className="btn h-7 w-7 justify-center px-0"
+            onClick={handleExport}
+            title={t('action.export')}
+            aria-label={t('action.export')}
+          >
+            <Download size={13} />
+          </button>
+          <button
+            type="button"
+            className="btn h-7 w-7 justify-center px-0"
+            onClick={() => void saveCurrent()}
+            title={t('action.save')}
+            aria-label={t('action.save')}
+          >
+            <Save size={14} />
+          </button>
+        </div>
 
-      <div className="flex-1" />
+        <div className={PILL}>
+          <button
+            type="button"
+            className="btn h-7 w-7 justify-center px-0"
+            onClick={() => setSearchOpen(true)}
+            title={t('action.search')}
+            aria-label={t('action.search')}
+          >
+            <Search size={14} />
+          </button>
 
-      {/* Files ---------------------------------------------------------- */}
-      <div className="flex items-center gap-0.5">
-        <button
-          type="button"
-          className="btn h-7 gap-1"
-          onClick={() => void handleImport()}
-          title={t('action.import')}
-          aria-label={t('action.import')}
-        >
-          <Upload size={13} />
-          <span className="hidden lg:inline">{t('action.import')}</span>
-        </button>
-        <button
-          type="button"
-          className="btn h-7 gap-1"
-          onClick={handleExport}
-          title={t('action.export')}
-          aria-label={t('action.export')}
-        >
-          <Download size={13} />
-          <span className="hidden lg:inline">{t('action.export')}</span>
-        </button>
-        <button
-          type="button"
-          className="btn h-7 w-7 justify-center px-0"
-          onClick={() => void saveCurrent()}
-          title={t('action.save')}
-          aria-label={t('action.save')}
-        >
-          <Save size={14} />
-        </button>
-      </div>
+          <PillDivider />
 
-      <div className="divider-x" />
+          {/* Panel visibility first: these are the controls that give the
+              canvas back its width, so they sit next to search. */}
+          <button
+            type="button"
+            data-action="toggle-library"
+            className={`btn h-7 w-7 justify-center px-0 ${libraryOpen ? 'btn-active' : ''}`}
+            onClick={() => setLibraryOpen(!libraryOpen)}
+            title={libraryOpen ? t('panel.hideLibrary') : t('panel.showLibrary')}
+            aria-label={libraryOpen ? t('panel.hideLibrary') : t('panel.showLibrary')}
+            aria-pressed={libraryOpen}
+          >
+            <PanelLeft size={14} />
+          </button>
 
-      {/* View ----------------------------------------------------------- */}
-      <div className="flex items-center gap-0.5">
-        {/* Panel visibility first: these are the two controls that give the
-            canvas back its width, and they sit left of the things you toggle
-            while looking at the canvas itself. */}
-        <button
-          type="button"
-          data-action="toggle-library"
-          className={`btn h-7 w-7 justify-center px-0 ${libraryOpen ? 'btn-active' : ''}`}
-          onClick={() => setLibraryOpen(!libraryOpen)}
-          title={libraryOpen ? t('panel.hideLibrary') : t('panel.showLibrary')}
-          aria-label={libraryOpen ? t('panel.hideLibrary') : t('panel.showLibrary')}
-          aria-pressed={libraryOpen}
-        >
-          <PanelLeft size={14} />
-        </button>
+          <button
+            type="button"
+            data-action="toggle-outline"
+            className={`btn h-7 w-7 justify-center px-0 ${outlineOpen ? 'btn-active' : ''}`}
+            onClick={() => setOutlineOpen(!outlineOpen)}
+            title={t('action.outline')}
+            aria-label={t('action.outline')}
+            aria-pressed={outlineOpen}
+          >
+            <LayoutList size={14} />
+          </button>
 
-        <button
-          type="button"
-          data-action="toggle-outline"
-          className={`btn h-7 w-7 justify-center px-0 ${outlineOpen ? 'btn-active' : ''}`}
-          onClick={() => setOutlineOpen(!outlineOpen)}
-          title={t('action.outline')}
-          aria-label={t('action.outline')}
-          aria-pressed={outlineOpen}
-        >
-          <LayoutList size={14} />
-        </button>
+          <ViewToggles />
 
-        <ViewToggles />
+          <button
+            type="button"
+            data-action="toggle-inspector"
+            className={`btn h-7 w-7 justify-center px-0 ${inspectorOpen ? 'btn-active' : ''}`}
+            onClick={() => setInspectorOpen(!inspectorOpen)}
+            title={inspectorOpen ? t('panel.hideInspector') : t('panel.showInspector')}
+            aria-label={inspectorOpen ? t('panel.hideInspector') : t('panel.showInspector')}
+            aria-pressed={inspectorOpen}
+          >
+            <PanelRight size={14} />
+          </button>
 
-        <button
-          type="button"
-          className="btn h-7 w-7 justify-center px-0"
-          onClick={() => setSearchOpen(true)}
-          title={t('action.search')}
-          aria-label={t('action.search')}
-        >
-          <Search size={14} />
-        </button>
+          <PillDivider />
 
-        <button
-          type="button"
-          data-action="toggle-inspector"
-          className={`btn h-7 w-7 justify-center px-0 ${inspectorOpen ? 'btn-active' : ''}`}
-          onClick={() => setInspectorOpen(!inspectorOpen)}
-          title={inspectorOpen ? t('panel.hideInspector') : t('panel.showInspector')}
-          aria-label={inspectorOpen ? t('panel.hideInspector') : t('panel.showInspector')}
-          aria-pressed={inspectorOpen}
-        >
-          <PanelRight size={14} />
-        </button>
-      </div>
-
-      <div className="divider-x" />
-
-      {/* Preferences ---------------------------------------------------- */}
-      <div className="flex items-center gap-0.5">
-        <button
-          type="button"
-          className="btn h-7 w-7 justify-center px-0"
-          onClick={toggleTheme}
-          title={t('action.theme')}
-          aria-label={t('action.theme')}
-        >
-          {theme === 'dark' ? <Sun size={14} /> : <Moon size={14} />}
-        </button>
-        <button
-          type="button"
-          className="btn h-7 gap-1 px-1.5 text-2xs"
-          onClick={() => setLocale(locale === 'zh' ? 'en' : 'zh')}
-          title={t('action.language')}
-          aria-label={t('action.language')}
-        >
-          <Languages size={13} />
-          {locale === 'zh' ? '中' : 'EN'}
-        </button>
-        <button
-          type="button"
-          className="btn h-7 w-7 justify-center px-0"
-          onClick={() => setHelpOpen(true)}
-          title={t('action.help')}
-          aria-label={t('action.help')}
-        >
-          <span className="text-[11px] font-medium">?</span>
-        </button>
+          <button
+            type="button"
+            className="btn h-7 w-7 justify-center px-0"
+            onClick={toggleTheme}
+            title={t('action.theme')}
+            aria-label={t('action.theme')}
+          >
+            {theme === 'dark' ? <Sun size={14} /> : <Moon size={14} />}
+          </button>
+          <button
+            type="button"
+            className="btn h-7 gap-1 px-1.5 text-2xs"
+            onClick={() => setLocale(locale === 'zh' ? 'en' : 'zh')}
+            title={t('action.language')}
+            aria-label={t('action.language')}
+          >
+            <Languages size={13} />
+            {locale === 'zh' ? '中' : 'EN'}
+          </button>
+          <button
+            type="button"
+            className="btn h-7 w-7 justify-center px-0"
+            onClick={() => setHelpOpen(true)}
+            title={t('action.help')}
+            aria-label={t('action.help')}
+          >
+            <span className="text-[11px] font-medium">?</span>
+          </button>
+        </div>
       </div>
     </header>
+  )
+}
+
+
+/** One row of the project menu under the brand mark. */
+function BrandItem({
+  icon,
+  label,
+  action,
+  onSelect,
+}: {
+  icon: ReactNode
+  label: string
+  action: string
+  onSelect: () => void
+}) {
+  return (
+    <button
+      type="button"
+      role="menuitem"
+      data-action={action}
+      className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left
+        text-[11.5px] text-ink-2 transition-colors hover:bg-surface-2 hover:text-ink-1"
+      onClick={onSelect}
+    >
+      <span className="text-ink-3">{icon}</span>
+      {label}
+    </button>
   )
 }
 
@@ -451,7 +542,7 @@ function SaveIndicator({ dirty, saving }: { dirty: boolean; saving: boolean }) {
   const { t } = useI18n()
 
   const label = saving ? t('app.saving') : dirty ? t('app.unsaved') : t('app.saved')
-  const color = saving ? 'bg-ink-3' : dirty ? 'bg-kind-video' : 'bg-kind-script'
+  const color = saving ? 'bg-ink-3' : dirty ? 'bg-accent' : 'bg-success'
 
   return (
     <span className="hidden items-center gap-1 text-2xs text-ink-3 md:flex" title={t('app.localOnly')}>

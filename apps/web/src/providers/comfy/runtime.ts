@@ -2,12 +2,18 @@
  * Copyright 2026 The Scenvo Authors
  * SPDX-License-Identifier: Apache-2.0
  *
- * The bridge between a video node and a running ComfyUI.
+ * The bridge between a media node and a running ComfyUI.
  *
  * One generation is: collect the references wired into the node, push their
- * bytes into ComfyUI's input folder, build the H3 prompt from the project's
- * workflow template, queue it, follow progress, then pull the finished mp4 back
- * into the local asset store and attach it to the node.
+ * bytes into ComfyUI's input folder, build the prompt from the project's
+ * workflow template, queue it, follow progress, then pull the finished file back
+ * into the local asset store.
+ *
+ * Three workflows are wired up, each with its own submission and result rules:
+ * MiniMax H3 writes a clip back into the node, Qwen Image 2.1 creates a new
+ * linked image node beside the source, and IndexTTS 2.5 replaces the audio in
+ * place. Everything is dispatched from `submitGeneration`; the finaliser picks
+ * the same branch from the job it recorded.
  *
  * All of that lives here rather than in a component because the work outlives
  * any one render: a clip taking four minutes must keep going while the user
@@ -15,32 +21,49 @@
  */
 
 import {
+  normalizeAudioParams,
+  normalizeImageParams,
   normalizeParams,
+  type AudioGenerationParams,
+  type GenerationJob,
+  type ImageEditParams,
+  type ImageMode,
   type ScenvoDocument,
   type ScenvoNode,
   type VideoGenerationParams,
 } from '@scenvo/core'
 
+import { messages, translate } from '@/i18n/messages'
 import { useCanvasStore } from '@/store/canvasStore'
 import { useUiStore } from '@/store/uiStore'
 import { getAsset } from '@/lib/db'
-import { importFile } from '@/lib/media'
+import { importFile, type ImportedMedia } from '@/lib/media'
 import { collectReferences } from '@/lib/references'
 
-import { ComfyClient, ComfyPromptError } from './client'
-import { useComfyStore } from './comfyStore'
+import type { ApiGraph, UploadedMedia } from './apiGraph'
 import {
-  buildH3Prompt,
-  fitReferences,
-  type UploadedMedia,
-} from './h3Workflow'
+  ComfyClient,
+  ComfyPromptError,
+  type ComfyQueueState,
+} from './client'
+import { useComfyStore, type ComfyTask } from './comfyStore'
+import { buildH3Prompt, fitReferences } from './h3Workflow'
+import { buildQwenPrompt } from './qwenWorkflow'
+import { buildTtsPrompt } from './ttsWorkflow'
+
+type MediaKind = 'image' | 'video' | 'audio'
 
 let client: ComfyClient | null = null
 let disconnect: (() => void) | null = null
 let probeTimer: ReturnType<typeof setInterval> | null = null
 
-/** Node id per prompt id, so an event can find the node it belongs to. */
-const nodeByPrompt = new Map<string, string>()
+interface PendingJob {
+  nodeId: string
+  kind: MediaKind
+}
+
+/** Prompt id to the node it belongs to, plus which workflow produced it. */
+const pendingJobs = new Map<string, PendingJob>()
 
 /** Uploaded assets, so repeats of the same reference do not re-send bytes. */
 const uploaded = new Map<string, UploadedMedia>()
@@ -58,6 +81,11 @@ function requestBase(url: string): string | undefined {
   return import.meta.env.DEV ? '/comfy' : url
 }
 
+function toast(key: keyof typeof messages.zh, params?: Record<string, string | number>): void {
+  const ui = useUiStore.getState()
+  ui.pushToast(translate(ui.locale, key, params), 'success')
+}
+
 export function getClient(): ComfyClient {
   const { url } = useComfyStore.getState()
   const base = requestBase(url)
@@ -69,6 +97,27 @@ export function getClient(): ComfyClient {
   return client
 }
 
+/**
+ * Finds the job a prompt belongs to.
+ *
+ * The map is rebuilt from the document on reload, so an event from ComfyUI can
+ * still land on the right node after the tab was closed mid-render.
+ */
+function locate(promptId: string): PendingJob | null {
+  const known = pendingJobs.get(promptId)
+  if (known) return known
+
+  for (const node of useCanvasStore.getState().doc.nodes) {
+    if (node.type !== 'image' && node.type !== 'video' && node.type !== 'audio') continue
+    const job = (node.data as { job?: GenerationJob }).job
+    if (job?.promptId !== promptId) continue
+    const entry: PendingJob = { nodeId: node.id, kind: node.type }
+    pendingJobs.set(promptId, entry)
+    return entry
+  }
+  return null
+}
+
 function connectEvents(activeClient: ComfyClient): void {
   disconnect?.()
   disconnect = activeClient.connect((event) => {
@@ -77,20 +126,27 @@ function connectEvents(activeClient: ComfyClient): void {
 
     switch (event.type) {
       case 'progress': {
-        const nodeId = nodeByPrompt.get(event.data.promptId)
+        const target = locate(event.data.promptId)
         const ratio = event.data.max > 0 ? event.data.value / event.data.max : 0
         store.patchTask(event.data.promptId, {
           status: 'running',
           progress: ratio,
           currentNode: event.data.nodeId,
         })
-        if (nodeId) {
-          canvas.patchVideoJob(nodeId, {
+        if (target) {
+          canvas.patchJob(target.nodeId, {
             status: 'running',
             progress: ratio,
             currentNode: event.data.nodeId,
           })
-          canvas.setRunningNode(nodeId)
+          canvas.setRunningNode(target.nodeId)
+        } else {
+          // A prompt from another browser or tab; still show its progress.
+          store.patchExternal(event.data.promptId, {
+            status: 'running',
+            progress: ratio,
+            currentNode: event.data.nodeId,
+          })
         }
         break
       }
@@ -99,25 +155,32 @@ function connectEvents(activeClient: ComfyClient): void {
         if (event.nodeId === null) {
           // ComfyUI sends a null node when the prompt is finished, including the
           // decode and encode steps that follow the sampler.
-          void finalize(event.promptId)
+          const local =
+            Boolean(locate(event.promptId)) ||
+            useComfyStore.getState().tasks.some((task) => task.promptId === event.promptId)
+          if (local) void finalize(event.promptId)
+          else store.patchExternal(event.promptId, { status: 'done', progress: 1 })
           break
         }
         if (event.nodeId === '') {
           store.patchTask(event.promptId, { status: 'running' })
-          const nodeId = nodeByPrompt.get(event.promptId)
-          if (nodeId) canvas.patchVideoJob(nodeId, { status: 'running' })
+          const target = locate(event.promptId)
+          if (target) canvas.patchJob(target.nodeId, { status: 'running' })
+          else store.patchExternal(event.promptId, { status: 'running' })
         }
         break
       }
 
       case 'error': {
-        const nodeId = nodeByPrompt.get(event.promptId)
+        const target = locate(event.promptId)
         store.patchTask(event.promptId, {
           status: 'failed',
           message: event.message,
         })
-        if (nodeId) {
-          canvas.patchVideoJob(nodeId, { status: 'failed', message: event.message })
+        if (target) {
+          canvas.patchJob(target.nodeId, { status: 'failed', message: event.message })
+        } else {
+          store.patchExternal(event.promptId, { status: 'failed', message: event.message })
         }
         break
       }
@@ -147,9 +210,94 @@ export async function refreshQueue(): Promise<void> {
   try {
     const state = await getClient().queueState()
     useComfyStore.getState().setQueue(state.running, state.pending)
+    void discoverExternalTasks(state)
   } catch {
     /* the probe already reports reachability; a failed queue read is not news */
   }
+}
+
+/** Prompts this session submitted, kept even after their node is gone. */
+const submittedHere = new Set<string>()
+
+function ownedPromptIds(): Set<string> {
+  const ids = new Set(submittedHere)
+  for (const node of useCanvasStore.getState().doc.nodes) {
+    if (node.type !== 'image' && node.type !== 'video' && node.type !== 'audio') continue
+    const promptId = (node.data as { job?: GenerationJob }).job?.promptId
+    if (promptId) ids.add(promptId)
+  }
+  for (const task of useComfyStore.getState().tasks) ids.add(task.promptId)
+  return ids
+}
+
+let discoveredAt = 0
+
+/**
+ * Lists prompts on the server that nothing here owns.
+ *
+ * ComfyUI's queue is global: another browser, another tab, or a run left behind
+ * by a closed session all live in it. Without this the panel could show their
+ * count but never their names, and work submitted elsewhere would look like
+ * nothing is happening.
+ *
+ * Throttled because `refreshQueue` runs on every websocket status event, and
+ * history is a heavier read than the queue.
+ */
+async function discoverExternalTasks(queue: ComfyQueueState): Promise<void> {
+  if (Date.now() - discoveredAt < 3000) return
+  discoveredAt = Date.now()
+
+  const owned = ownedPromptIds()
+  const previous = new Map(useComfyStore.getState().external.map((task) => [task.promptId, task]))
+  const next: ComfyTask[] = []
+  const label = (promptId: string) => `#${promptId.slice(0, 8)}`
+
+  const add = (promptId: string, status: ComfyTask['status'], progress: number) => {
+    if (owned.has(promptId)) return
+    const was = previous.get(promptId)
+    next.push({
+      promptId,
+      nodeId: '',
+      nodeTitle: label(promptId),
+      progress,
+      queuedAt: was?.queuedAt ?? Date.now(),
+      status,
+      external: true,
+      message: was?.message,
+    })
+  }
+
+  for (const item of queue.running) {
+    if (next.some((task) => task.promptId === item.promptId)) continue
+    add(item.promptId, 'running', previous.get(item.promptId)?.progress ?? 0)
+  }
+  for (const item of queue.pending) {
+    if (next.some((task) => task.promptId === item.promptId)) continue
+    add(item.promptId, 'queued', 0)
+  }
+
+  // History supplies the finished ones; cap them so a long day of renders does
+  // not fill the panel with tasks nobody can act on.
+  const history = await getClient().historyList(12).catch(() => null)
+  let finished = 0
+  for (const entry of history ?? []) {
+    if (finished >= 6) break
+    if (owned.has(entry.promptId)) continue
+    if (next.some((task) => task.promptId === entry.promptId)) continue
+    next.push({
+      promptId: entry.promptId,
+      nodeId: '',
+      nodeTitle: label(entry.promptId),
+      progress: entry.outcome === 'completed' ? 1 : 0,
+      queuedAt: previous.get(entry.promptId)?.queuedAt ?? Date.now(),
+      status: entry.outcome === 'completed' ? 'done' : 'failed',
+      external: true,
+      message: entry.error,
+    })
+    finished += 1
+  }
+
+  useComfyStore.getState().setExternal(next)
 }
 
 /** Prompts already being finalised, so a slow read is not started twice. */
@@ -165,10 +313,9 @@ const finalizing = new Set<string>()
  * and a finished one.
  */
 async function pollRunningJobs(): Promise<void> {
-  const canvas = useCanvasStore.getState()
-  for (const node of canvas.doc.nodes) {
-    if (node.type !== 'video') continue
-    const job = (node as ScenvoNode<'video'>).data.job
+  for (const node of useCanvasStore.getState().doc.nodes) {
+    if (node.type !== 'image' && node.type !== 'video' && node.type !== 'audio') continue
+    const job = (node.data as { job?: GenerationJob }).job
     if (!job?.promptId) continue
     if (job.status !== 'queued' && job.status !== 'running') continue
     if (finalizing.has(job.promptId)) continue
@@ -179,12 +326,7 @@ async function pollRunningJobs(): Promise<void> {
     if (!entry) continue
     if (entry.outcome === 'unknown' && entry.files.length === 0) continue
 
-    finalizing.add(job.promptId)
-    try {
-      await finalize(job.promptId)
-    } finally {
-      finalizing.delete(job.promptId)
-    }
+    await finalize(job.promptId)
   }
 }
 
@@ -192,26 +334,52 @@ async function pollRunningJobs(): Promise<void> {
 export function startMonitoring(intervalMs = 5000): void {
   if (probeTimer) return
   void probe()
+  // A job may have finished while the page was closed; do not wait for the
+  // first tick to notice.
+  void pollRunningJobs()
   probeTimer = setInterval(() => {
     void probe()
     void pollRunningJobs()
   }, intervalMs)
+  document.addEventListener('visibilitychange', onVisible)
+  window.addEventListener('focus', onVisible)
 }
 
 export function stopMonitoring(): void {
   if (probeTimer) clearInterval(probeTimer)
   probeTimer = null
+  document.removeEventListener('visibilitychange', onVisible)
+  window.removeEventListener('focus', onVisible)
   disconnect?.()
   disconnect = null
   client = null
 }
 
-/** Media nodes feeding `nodeId`, in wire order. */
-function referenceNodes(doc: ScenvoDocument, nodeId: string): { node: ScenvoNode }[] {
-  const refs = collectReferences(doc, nodeId, 'zh')
-  return refs
-    .map((ref) => ({ node: doc.nodes.find((node) => node.id === ref.nodeId) }))
-    .filter((entry): entry is { node: ScenvoNode } => Boolean(entry.node))
+/**
+ * Catches up the moment the tab is looked at again.
+ *
+ * A six-minute render is exactly the kind of wait that sends the tab to the
+ * background, and browsers throttle — or freeze — timers there. The websocket
+ * completion can be missed for the same reason, leaving the node spinning on a
+ * clip that finished long ago. Polling once on return costs a single request
+ * and closes that gap without polling harder while hidden.
+ */
+function onVisible(): void {
+  if (document.visibilityState !== 'visible') return
+  void probe()
+  void pollRunningJobs()
+}
+
+/** Media nodes of the given kinds feeding `nodeId`, in wire order. */
+function referencedNodes(
+  doc: ScenvoDocument,
+  nodeId: string,
+  kinds: readonly MediaKind[],
+): ScenvoNode[] {
+  return collectReferences(doc, nodeId, 'zh')
+    .filter((ref) => kinds.includes(ref.kind))
+    .map((ref) => doc.nodes.find((node) => node.id === ref.nodeId))
+    .filter((node): node is ScenvoNode => Boolean(node))
 }
 
 function extensionFor(name: string, mime: string): string {
@@ -256,113 +424,64 @@ async function uploadReference(node: ScenvoNode): Promise<UploadedMedia> {
   return media
 }
 
-export type SubmitFailure =
-  | { ok: false; reason: 'not-video' | 'empty-prompt' | 'offline' | 'upload' | 'rejected'; message: string }
-  | { ok: true; promptId: string }
-
 /**
- * Queues one generation for a video node.
+ * Sends a stored asset that is not itself a node.
  *
- * The prompt is taken from the node, or from a text node wired into it, and is
- * written back to the node before submission so the document explains the
- * request on its own.
+ * Painted masks live in the asset store next to the pictures they mask, but no
+ * node points at them, so they cannot go through `uploadReference`.
  */
-export async function submitGeneration(nodeId: string): Promise<SubmitFailure> {
-  const canvas = useCanvasStore.getState()
-  const node = canvas.doc.nodes.find((entry) => entry.id === nodeId)
-  if (!node || node.type !== 'video') {
-    return { ok: false, reason: 'not-video', message: 'Not a video node.' }
+async function uploadMask(assetId: string): Promise<UploadedMedia> {
+  const cached = uploaded.get(assetId)
+  if (cached) return cached
+
+  const record = await getAsset(assetId)
+  if (!record) throw new Error('The painted mask is missing from the local store.')
+
+  const base = assetId.slice(0, 16).replace(/[^a-z0-9]/gi, '')
+  const name = `scenvo_mask_${base}.png`
+  const file = new File([record.blob], name, { type: 'image/png' })
+  const result = await getClient().upload(file, name)
+
+  const media: UploadedMedia = {
+    name: result.name,
+    subfolder: result.subfolder,
+    kind: 'image',
   }
-
-  const video = node as ScenvoNode<'video'>
-  const params: VideoGenerationParams = normalizeParams(video.data.params)
-  const typed = video.data.prompt?.trim() ?? ''
-  const wired = wiredPromptText(canvas.doc, nodeId)
-  const prompt = typed || wired
-
-  if (!prompt) {
-    return { ok: false, reason: 'empty-prompt', message: 'Write a prompt, or wire a text node in.' }
-  }
-
-  const comfy = useComfyStore.getState()
-  if (!comfy.online) {
-    return { ok: false, reason: 'offline', message: `ComfyUI is not reachable at ${comfy.url}.` }
-  }
-
-  // --- references --------------------------------------------------------
-  const media: UploadedMedia[] = []
-  try {
-    for (const entry of referenceNodes(canvas.doc, nodeId)) {
-      media.push(await uploadReference(entry.node))
-    }
-  } catch (error) {
-    return {
-      ok: false,
-      reason: 'upload',
-      message: error instanceof Error ? error.message : 'Could not upload a reference.',
-    }
-  }
-
-  const budget = fitReferences(media)
-  if (budget.dropped.length > 0) {
-    useUiStore
-      .getState()
-      .pushToast(
-        `${budget.dropped.length} reference(s) exceed what the workflow accepts and were skipped.`,
-        'error',
-      )
-  }
-
-  // --- prompt graph ------------------------------------------------------
-  let promptId: string
-  try {
-    const built = buildH3Prompt({
-      params,
-      prompt,
-      references: budget.accepted,
-      filenamePrefix: 'Scenvo',
-    })
-    promptId = await getClient().queue(built.graph)
-  } catch (error) {
-    const detail =
-      error instanceof ComfyPromptError
-        ? [error.message, ...error.nodeErrors.slice(1, 3)].join(' — ')
-        : error instanceof Error
-          ? error.message
-          : String(error)
-    canvas.patchVideoJob(nodeId, { status: 'failed', message: detail })
-    return { ok: false, reason: 'rejected', message: detail }
-  }
-
-  // --- record it ---------------------------------------------------------
-  nodeByPrompt.set(promptId, nodeId)
-
-  canvas.patchVideoJob(nodeId, {
-    status: 'queued',
-    promptId,
-    requestedAt: Date.now(),
-    progress: 0,
-    message: undefined,
-  })
-  if (!video.data.prompt?.trim() && wired) {
-    canvas.updateNodeData(nodeId, { prompt: wired })
-  }
-  canvas.updateVideoParams(nodeId, params)
-
-  useComfyStore.getState().addTask({
-    promptId,
-    nodeId,
-    nodeTitle: node.title ?? 'Video',
-    progress: 0,
-    queuedAt: Date.now(),
-    status: 'queued',
-  })
-
-  void refreshQueue()
-  return { ok: true, promptId }
+  uploaded.set(assetId, media)
+  return media
 }
 
-/** Text from a text node feeding this node's prompt port. */
+export type SubmitFailure =
+  | {
+      ok: false
+      reason:
+        | 'not-media'
+        | 'empty-prompt'
+        | 'no-source'
+        | 'no-mask'
+        | 'no-pad'
+        | 'no-voice'
+        | 'offline'
+        | 'upload'
+        | 'rejected'
+      message: string
+    }
+  | { ok: true; promptId: string }
+
+function fail(
+  reason: Extract<SubmitFailure, { ok: false }>['reason'],
+  message: string,
+): SubmitFailure {
+  return { ok: false, reason, message }
+}
+
+function offline(): SubmitFailure | null {
+  const comfy = useComfyStore.getState()
+  if (comfy.online) return null
+  return fail('offline', `ComfyUI is not reachable at ${comfy.url}.`)
+}
+
+/** Prompt text from a text node feeding this node. */
 function wiredPromptText(doc: ScenvoDocument, nodeId: string): string {
   for (const edge of doc.edges) {
     if (edge.target !== nodeId) continue
@@ -375,7 +494,371 @@ function wiredPromptText(doc: ScenvoDocument, nodeId: string): string {
 }
 
 /**
- * Reads a finished prompt back and attaches the clip to its node.
+ * Records a queued prompt on its node and in the task list.
+ *
+ * The prompt id only exists once `queue` has returned, so this runs immediately
+ * afterwards and is the one place all three workflows agree on.
+ */
+function recordQueued(promptId: string, node: ScenvoNode, kind: MediaKind): void {
+  const canvas = useCanvasStore.getState()
+  pendingJobs.set(promptId, { nodeId: node.id, kind })
+  submittedHere.add(promptId)
+
+  canvas.patchJob(node.id, {
+    status: 'queued',
+    promptId,
+    requestedAt: Date.now(),
+    progress: 0,
+    message: undefined,
+  })
+
+  useComfyStore.getState().addTask({
+    promptId,
+    nodeId: node.id,
+    nodeTitle: node.title ?? kind[0]!.toUpperCase() + kind.slice(1),
+    progress: 0,
+    queuedAt: Date.now(),
+    status: 'queued',
+  })
+
+  void refreshQueue()
+}
+
+/** Queues a graph and turns a rejection into a job failure on the node. */
+async function enqueue(
+  nodeId: string,
+  graph: ApiGraph,
+): Promise<{ ok: true; promptId: string } | { ok: false; message: string }> {
+  try {
+    return { ok: true, promptId: await getClient().queue(graph) }
+  } catch (error) {
+    const detail =
+      error instanceof ComfyPromptError
+        ? [error.message, ...error.nodeErrors.slice(1, 3)].join(' — ')
+        : error instanceof Error
+          ? error.message
+          : String(error)
+    useCanvasStore.getState().patchJob(nodeId, { status: 'failed', message: detail })
+    return { ok: false, message: detail }
+  }
+}
+
+/** Uploads a list of nodes, reporting the first failure as a submit failure. */
+async function uploadAll(
+  nodes: readonly ScenvoNode[],
+): Promise<{ ok: true; media: UploadedMedia[] } | { ok: false; message: string }> {
+  const media: UploadedMedia[] = []
+  try {
+    for (const node of nodes) media.push(await uploadReference(node))
+  } catch (error) {
+    return {
+      ok: false,
+      message: error instanceof Error ? error.message : 'Could not upload a reference.',
+    }
+  }
+  return { ok: true, media }
+}
+
+export async function submitGeneration(nodeId: string): Promise<SubmitFailure> {
+  const doc = useCanvasStore.getState().doc
+  const node = doc.nodes.find((entry) => entry.id === nodeId)
+  if (!node) return fail('not-media', 'No such node.')
+
+  switch (node.type) {
+    case 'video':
+      return submitVideo(doc, node as ScenvoNode<'video'>)
+    case 'image':
+      return submitImage(doc, node as ScenvoNode<'image'>)
+    case 'audio':
+      return submitAudio(doc, node as ScenvoNode<'audio'>)
+    default:
+      return fail('not-media', 'This node cannot be generated.')
+  }
+}
+
+async function submitVideo(
+  doc: ScenvoDocument,
+  node: ScenvoNode<'video'>,
+): Promise<SubmitFailure> {
+  const params: VideoGenerationParams = normalizeParams(node.data.params)
+  const typed = node.data.prompt?.trim() ?? ''
+  const wired = wiredPromptText(doc, node.id)
+  const prompt = typed || wired
+  if (!prompt) {
+    return fail('empty-prompt', 'Write a prompt, or wire a text node in.')
+  }
+
+  const down = offline()
+  if (down) return down
+
+  const uploads = await uploadAll(referencedNodes(doc, node.id, ['image', 'video', 'audio']))
+  if (!uploads.ok) return fail('upload', uploads.message)
+
+  const budget = fitReferences(uploads.media)
+  if (budget.dropped.length > 0) {
+    const ui = useUiStore.getState()
+    ui.pushToast(
+      translate(ui.locale, 'comfy.skippedRefs', { count: budget.dropped.length }),
+      'error',
+    )
+  }
+
+  const built = buildH3Prompt({
+    params,
+    prompt,
+    references: budget.accepted,
+    filenamePrefix: 'Scenvo',
+  })
+
+  const queued = await enqueue(node.id, built.graph)
+  if (!queued.ok) return fail('rejected', queued.message)
+
+  recordQueued(queued.promptId, node, 'video')
+  if (!node.data.prompt?.trim() && wired) {
+    useCanvasStore.getState().updateNodeData(node.id, { prompt: wired })
+  }
+  useCanvasStore.getState().updateVideoParams(node.id, params)
+
+  return { ok: true, promptId: queued.promptId }
+}
+
+/**
+ * Fixed half of the removal and outpaint prompts.
+ *
+ * Both workflows work by asking the model to take away a colour it can see: the
+ * green the removal pass paints over the mask, and the gray
+ * `ImagePadForOutpaint` fills the new border with. The user's own sentence is
+ * appended, never substituted — dropping the fixed part would leave the model
+ * with no instruction about the colour.
+ */
+const IMAGE_BASE_PROMPT: Partial<Record<ImageMode, string>> = {
+  outpaint: '移除图像中的灰色区域，无缝自然延展为完整图像。',
+  remove: '移除图像中的绿色区域。',
+}
+
+function imagePrompt(mode: ImageMode, detail: string): string {
+  const base = IMAGE_BASE_PROMPT[mode]
+  if (!base) return detail
+  return detail ? `${base} ${detail}` : base
+}
+
+const IMAGE_FILE_PREFIX: Record<ImageMode, string> = {
+  edit: 'Scenvo/QwenEdit',
+  outpaint: 'Scenvo/QwenOutpaint',
+  remove: 'Scenvo/QwenRemove',
+  inpaint: 'Scenvo/QwenInpaint',
+}
+
+/**
+ * Queues one of the four Qwen turbo workflows.
+ *
+ * The node's own picture is the first reference — that is what `<image1>` means
+ * in the prompt — and the images wired into it follow as `<image2>`, `<image3>`,
+ * … The result arrives as a *new* node so an edit never destroys its source.
+ * Masked modes additionally upload the painted mask; outpainting needs no mask
+ * because the padding node makes one from the border it adds.
+ */
+async function submitImage(
+  doc: ScenvoDocument,
+  node: ScenvoNode<'image'>,
+): Promise<SubmitFailure> {
+  const params: ImageEditParams = normalizeImageParams(node.data.params)
+  const mode = params.mode
+  const typed = node.data.prompt?.trim() ?? ''
+  const wired = wiredPromptText(doc, node.id)
+  const prompt = imagePrompt(mode, typed || wired)
+
+  if ((mode === 'edit' || mode === 'inpaint') && !prompt) {
+    return fail(
+      'empty-prompt',
+      mode === 'inpaint' ? 'Describe what should appear in the mask.' : 'Describe the edit first.',
+    )
+  }
+
+  const own = Boolean((node.data as { assetId?: string }).assetId)
+  if (mode !== 'edit' && !own) {
+    return fail('no-source', 'Load a picture into this node first.')
+  }
+
+  if (
+    mode === 'outpaint' &&
+    params.pad.left === 0 &&
+    params.pad.top === 0 &&
+    params.pad.right === 0 &&
+    params.pad.bottom === 0
+  ) {
+    return fail('no-pad', 'Choose how much to extend on at least one side.')
+  }
+
+  const maskAssetId = node.data.maskAssetId
+  if ((mode === 'remove' || mode === 'inpaint') && !maskAssetId) {
+    return fail('no-mask', 'Paint the area to change first.')
+  }
+
+  const down = offline()
+  if (down) return down
+
+  const ownMedia = own ? await uploadAll([node]) : { ok: true as const, media: [] }
+  if (!ownMedia.ok) return fail('upload', ownMedia.message)
+
+  const uploads = await uploadAll(referencedNodes(doc, node.id, ['image']))
+  if (!uploads.ok) return fail('upload', uploads.message)
+
+  const references = [...ownMedia.media, ...uploads.media]
+  if (references.length === 0) {
+    return fail('no-source', 'Load a picture into this node, or wire one in.')
+  }
+
+  let mask: UploadedMedia | undefined
+  if ((mode === 'remove' || mode === 'inpaint') && maskAssetId) {
+    try {
+      mask = await uploadMask(maskAssetId)
+    } catch (error) {
+      return fail('upload', error instanceof Error ? error.message : 'Could not upload the mask.')
+    }
+  }
+
+  const built = buildQwenPrompt({
+    prompt,
+    params,
+    references,
+    mask,
+    sourceSize:
+      node.data.width && node.data.height
+        ? { width: node.data.width, height: node.data.height }
+        : undefined,
+    filenamePrefix: IMAGE_FILE_PREFIX[mode],
+  })
+
+  const queued = await enqueue(node.id, built.graph)
+  if (!queued.ok) return fail('rejected', queued.message)
+
+  recordQueued(queued.promptId, node, 'image')
+  if (!node.data.prompt?.trim() && wired) {
+    useCanvasStore.getState().updateNodeData(node.id, { prompt: wired })
+  }
+  useCanvasStore.getState().updateImageParams(node.id, params)
+
+  return { ok: true, promptId: queued.promptId }
+}
+
+/**
+ * Queues voice synthesis.
+ *
+ * IndexTTS clones a voice, so a reference audio is mandatory. A wired audio node
+ * wins; otherwise the node's own current clip is used, which is what "say this
+ * again" means when the voice is already on the canvas.
+ */
+async function submitAudio(
+  doc: ScenvoDocument,
+  node: ScenvoNode<'audio'>,
+): Promise<SubmitFailure> {
+  const params: AudioGenerationParams = normalizeAudioParams(node.data.params)
+  const typed = node.data.prompt?.trim() ?? ''
+  const wired = wiredPromptText(doc, node.id)
+  const text = typed || wired
+  if (!text) return fail('empty-prompt', 'Write what should be spoken.')
+
+  const voice =
+    referencedNodes(doc, node.id, ['audio'])[0] ??
+    ((node.data as { assetId?: string }).assetId ? node : null)
+  if (!voice) return fail('no-voice', 'Wire in a voice to clone, or load one into this node.')
+
+  const down = offline()
+  if (down) return down
+
+  const uploads = await uploadAll([voice])
+  if (!uploads.ok) return fail('upload', uploads.message)
+  const reference = uploads.media[0]
+  if (!reference) return fail('no-voice', 'Wire in a voice to clone, or load one into this node.')
+
+  const built = buildTtsPrompt({
+    text,
+    params,
+    voice: reference,
+    filenamePrefix: 'Scenvo/TTS',
+  })
+
+  const queued = await enqueue(node.id, built.graph)
+  if (!queued.ok) return fail('rejected', queued.message)
+
+  recordQueued(queued.promptId, node, 'audio')
+  if (!node.data.prompt?.trim() && wired) {
+    useCanvasStore.getState().updateNodeData(node.id, { prompt: text })
+  }
+  useCanvasStore.getState().updateAudioParams(node.id, params)
+
+  return { ok: true, promptId: queued.promptId }
+}
+
+/** Mime type to assume when ComfyUI's `/view` response omits one. */
+function fallbackMime(kind: MediaKind): string {
+  return kind === 'video' ? 'video/mp4' : kind === 'audio' ? 'audio/mpeg' : 'image/png'
+}
+
+/**
+ * Adds the edited picture as a linked node beside its source.
+ *
+ * Editing is non-destructive: the source keeps its picture and its prompt, so
+ * the result can be compared with what it came from and edited again.
+ */
+function attachImageResult(sourceId: string, imported: ImportedMedia): void {
+  const canvas = useCanvasStore.getState()
+  const source = canvas.doc.nodes.find((entry) => entry.id === sourceId)
+  if (!source || source.type !== 'image') return
+
+  const data = source.data as { params?: ImageEditParams; prompt?: string }
+  canvas.addLinkedNode(
+    sourceId,
+    'image',
+    {
+      x: Math.round(source.position.x + source.size.width + 72),
+      y: Math.round(source.position.y),
+    },
+    {
+      assetId: imported.assetId,
+      previewUrl: imported.previewUrl,
+      fileName: imported.name,
+      mime: imported.mime,
+      width: imported.width,
+      height: imported.height,
+      params: data.params,
+      prompt: data.prompt,
+    },
+    // The source node is where the progress bar is; moving the selection to the
+    // result mid-gesture would be disorienting.
+    { select: false },
+  )
+}
+
+/** Writes a finished result into the node that asked for it. */
+function attachInPlace(nodeId: string, kind: MediaKind, imported: ImportedMedia): void {
+  const patch: Record<string, unknown> = {
+    assetId: imported.assetId,
+    previewUrl: imported.previewUrl,
+    fileName: imported.name,
+    mime: imported.mime,
+    duration: imported.duration,
+  }
+  if (kind === 'audio') {
+    patch.waveform = imported.waveform
+  } else {
+    patch.width = imported.width
+    patch.height = imported.height
+  }
+
+  useCanvasStore
+    .getState()
+    .applyMedia(nodeId, patch, { label: kind === 'audio' ? 'Voice ready' : 'Clip ready' })
+}
+
+function stateMessage(nodeId: string | null, patch: Partial<GenerationJob>): void {
+  if (!nodeId) return
+  useCanvasStore.getState().patchJob(nodeId, patch)
+}
+
+/**
+ * Reads a finished prompt back and attaches the result.
  *
  * ComfyUI's websocket says "done" before the file is necessarily flushed, so the
  * history read is retried briefly rather than trusted on the first try.
@@ -383,70 +866,68 @@ function wiredPromptText(doc: ScenvoDocument, nodeId: string): string {
 async function finalize(promptId: string): Promise<void> {
   if (finalizing.has(promptId)) return
   finalizing.add(promptId)
-  const nodeId = nodeByPrompt.get(promptId)
-  const canvas = useCanvasStore.getState()
+
+  const target = locate(promptId)
   const comfy = useComfyStore.getState()
 
-  let entry = null
-  for (let attempt = 0; attempt < 10; attempt += 1) {
-    entry = await getClient().history(promptId).catch(() => null)
-    if (entry && (entry.outcome !== 'unknown' || entry.files.length > 0)) break
-    await new Promise((resolve) => setTimeout(resolve, 500))
-  }
-
-  if (!entry) {
-    if (nodeId) canvas.patchVideoJob(nodeId, { status: 'failed', message: 'No result came back.' })
-    comfy.patchTask(promptId, { status: 'failed', message: 'No result came back.' })
-    return
-  }
-
-  if (entry.outcome === 'error') {
-    const message = entry.error ?? 'Execution failed.'
-    if (nodeId) canvas.patchVideoJob(nodeId, { status: 'failed', message })
-    comfy.patchTask(promptId, { status: 'failed', message })
-    return
-  }
-
-  const clip = entry.files.find((file) => file.kind === 'video')
-  if (!clip) {
-    const message = 'The workflow finished but produced no video.'
-    if (nodeId) canvas.patchVideoJob(nodeId, { status: 'failed', message })
-    comfy.patchTask(promptId, { status: 'failed', message })
-    return
-  }
-
   try {
-    const blob = await getClient().download(clip)
-    const file = new File([blob], clip.filename, { type: 'video/mp4' })
+    let entry = null
+    for (let attempt = 0; attempt < 10; attempt += 1) {
+      entry = await getClient().history(promptId).catch(() => null)
+      if (entry && (entry.outcome !== 'unknown' || entry.files.length > 0)) break
+      await new Promise((resolve) => setTimeout(resolve, 500))
+    }
+
+    if (!entry) {
+      const message = 'No result came back.'
+      stateMessage(target?.nodeId ?? null, { status: 'failed', message })
+      comfy.patchTask(promptId, { status: 'failed', message })
+      return
+    }
+
+    if (entry.outcome === 'error') {
+      const message = entry.error ?? 'Execution failed.'
+      stateMessage(target?.nodeId ?? null, { status: 'failed', message })
+      comfy.patchTask(promptId, { status: 'failed', message })
+      return
+    }
+
+    const kind: MediaKind = target?.kind ?? 'video'
+    const output = entry.files.find((file) => file.kind === kind)
+    if (!output) {
+      const message = `The workflow finished but produced no ${kind}.`
+      stateMessage(target?.nodeId ?? null, { status: 'failed', message })
+      comfy.patchTask(promptId, { status: 'failed', message })
+      return
+    }
+
+    const blob = await getClient().download(output)
+    const file = new File([blob], output.filename, {
+      type: blob.type || fallbackMime(kind),
+    })
     const imported = await importFile(file)
 
-    if (nodeId) {
-      canvas.updateNodeData(nodeId, {
-        assetId: imported.assetId,
-        previewUrl: imported.previewUrl,
-        fileName: imported.name,
-        mime: imported.mime,
-        width: imported.width,
-        height: imported.height,
-        duration: imported.duration,
-      })
-      canvas.patchVideoJob(nodeId, {
+    if (target) {
+      if (target.kind === 'image') attachImageResult(target.nodeId, imported)
+      else attachInPlace(target.nodeId, target.kind, imported)
+
+      useCanvasStore.getState().patchJob(target.nodeId, {
         status: 'done',
         progress: 1,
         message: undefined,
         currentNode: undefined,
       })
-      canvas.setRunningNode(null)
+      useCanvasStore.getState().setRunningNode(null)
     }
 
     comfy.patchTask(promptId, { status: 'done', progress: 1 })
-    useUiStore.getState().pushToast('Clip ready.', 'success')
+    toast(kind === 'video' ? 'video.done' : kind === 'image' ? 'image.done' : 'audio.done')
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Could not download the result.'
-    if (nodeId) canvas.patchVideoJob(nodeId, { status: 'failed', message })
+    stateMessage(target?.nodeId ?? null, { status: 'failed', message })
     comfy.patchTask(promptId, { status: 'failed', message })
   } finally {
-    nodeByPrompt.delete(promptId)
+    pendingJobs.delete(promptId)
     finalizing.delete(promptId)
   }
 }
@@ -454,10 +935,13 @@ async function finalize(promptId: string): Promise<void> {
 /** Cancels a queued or running prompt. */
 export async function cancelGeneration(promptId: string): Promise<void> {
   await getClient().cancel(promptId).catch(() => undefined)
-  const nodeId = nodeByPrompt.get(promptId)
-  if (nodeId) useCanvasStore.getState().patchVideoJob(nodeId, { status: 'failed', message: 'Cancelled.' })
+  const target = locate(promptId)
+  if (target) {
+    useCanvasStore.getState().patchJob(target.nodeId, { status: 'failed', message: 'Cancelled.' })
+  }
   useComfyStore.getState().patchTask(promptId, { status: 'failed', message: 'Cancelled.' })
-  nodeByPrompt.delete(promptId)
+  useComfyStore.getState().patchExternal(promptId, { status: 'failed', message: 'Cancelled.' })
+  pendingJobs.delete(promptId)
   void refreshQueue()
 }
 
@@ -467,12 +951,12 @@ export async function reconcile(): Promise<void> {
   const comfy = useComfyStore.getState()
 
   for (const node of canvas.doc.nodes) {
-    if (node.type !== 'video') continue
-    const job = (node as ScenvoNode<'video'>).data.job
+    if (node.type !== 'image' && node.type !== 'video' && node.type !== 'audio') continue
+    const job = (node.data as { job?: GenerationJob }).job
     if (!job?.promptId) continue
     if (job.status !== 'queued' && job.status !== 'running') continue
 
-    nodeByPrompt.set(job.promptId, node.id)
+    pendingJobs.set(job.promptId, { nodeId: node.id, kind: node.type })
 
     // A prompt that vanished from history and the queue will never report back.
     const entry = await getClient().history(job.promptId).catch(() => null)
@@ -482,7 +966,7 @@ export async function reconcile(): Promise<void> {
     }
     const state = comfy.pending.concat(comfy.running)
     if (!state.some((item) => item.promptId === job.promptId)) {
-      canvas.patchVideoJob(node.id, {
+      canvas.patchJob(node.id, {
         status: 'failed',
         message: 'ComfyUI no longer has this task.',
       })

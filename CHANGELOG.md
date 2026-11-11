@@ -7,8 +7,139 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### Added
+
+- **The brand mark opens a project menu.** 新建项目, 导入项目 and 导出项目 sit under
+  the logo — the same three actions that were only reachable from the file
+  cluster — and it closes on an outside click or Escape. The top bar's own file
+  buttons are unchanged.
+- **A workbench title renames its node.** Image, video and audio panels show the
+  node's title in the header; double-click it to edit in place, with Enter or
+  blur committing and Escape cancelling. It is the same `title` the caption above
+  the card shows, so the two names never disagree.
+- **Image nodes carry all four Qwen 2.1 Turbo workflows.** A click on the node
+  opens a workflow panel directly beneath it — closing when another node or the
+  same node is clicked — with edit, 扩图 (outpaint), 移除 (remove) and 重绘
+  (inpaint) as chips, the inspector mirroring them. The node's own picture is
+  `<image1>` and wired pictures follow as `<image2>`, `<image3>` …; clicking a
+  reference chip drops the token at the caret. Outpainting exposes the four
+  border percents and shows the resulting canvas size, rounded to the 8px grid
+  the graph uses.
+  Remove and inpaint paint directly on the picture with a sizeable brush; the
+  strokes are saved as a full-resolution white-on-black mask that follows the
+  node through save, reload and undo, and is cleared when the node receives a
+  different picture. A run never overwrites the source — the result arrives as a
+  new node, connected to the one that asked for it. Resolution defaults to the
+  source size, with the template's presets beside it, and the seed is editable
+  and rerollable.
+- **Local storage says whether it is protected.** Scenvo asks the browser for
+  persistent storage on boot — retrying once on the first interaction, because
+  Chrome only grants it after a site has engagement — and the status bar shows
+  the last save time, the footprint, and whether the browser has promised not to
+  evict the project. A refusal reads "may be cleared", so a project that can be
+  evicted is not mistaken for one that cannot.
+- **The tasks tab shows what every client is running.** ComfyUI's queue is
+  global, so prompts Scenvo did not submit — another tab, another browser, or a
+  run left behind by a closed session — are listed under "其他客户端" with their
+  progress and a cancel button. Recent history supplies the finished ones, capped
+  so the list does not become a log. Ownership is decided by prompt id, so a run
+  started here is never listed twice, and another client's output is shown but
+  never imported into this browser's assets.
+- **Tabs in one browser stay in step.** A save tells a tab showing the same
+  project to reload the copy just written, and job progress is mirrored so both
+  task panels agree. A tab with unsaved edits ignores the reload rather than
+  losing them, mirrored progress never marks the document dirty, and nothing
+  leaves the machine.
+- **Audio nodes synthesize speech through IndexTTS 2.5.** Text, five languages,
+  speed, eight emotion presets with a strength slider, and a seed, all editable
+  from the header panel and the inspector. The voice is cloned from the first
+  wired audio clip, falling back to the node's own recording; a node with neither
+  says so instead of queueing a run that can only fail. The panel's reference
+  picker creates (or reloads) the audio node the voice comes from, so a take can
+  be re-synthesised without replacing its own source. The finished track replaces
+  the node's audio in place.
+- **Audio settings follow the node.** A click (not a drag) on a node holding a
+  track opens its settings panel directly beneath it; an empty node's click asks
+  for a file instead. Clicking the node again or selecting something else closes
+  the panel. The node now has one input (`Text / Audio`) instead
+  of separate text and voice ports — a text node supplies the line, an audio node
+  the voice — and the line field expands so long scripts can be reviewed without
+  scrolling a three-row box.
+- **A multi-node selection can be arranged, not only aligned.** The floating bar
+  that appears with two or more nodes carries the node count, 堆叠 (a cascading
+  deck), a 编组 menu (group / ungroup) and a 布局 menu: 宫格布局 packs the
+  selection into a near-square grid, 智能布局 runs the layered graph layout over
+  just those nodes, and 水平排列 / 垂直排列 line them up in order. Every action is
+  one undo step and leaves the rest of the canvas where it was. The six align
+  and two distribute icons that used to end the bar are gone — eight unlabelled
+  glyphs made it three times wider than it needed to be — and left-align stays
+  on the canvas menu.
+- **The status bar reports ComfyUI and the machine.** Online state, the running
+  and queued counts, and GPU and RAM fill percentages sit beside the save state;
+  hovering them shows the GB figures. The left rail's hardware tab still carries
+  the full detail.
+
 ### Changed
 
+- **The chrome is black, and the canvas comes first.** The blue is gone: the
+  canvas is a black dot grid, nodes are near-black cards with one thin neutral
+  border, and selection lifts with a single light edge instead of a coloured
+  glow. Category colours are neutral greys, so a node's kind is read from its
+  icon and caption rather than a hue. That caption now sits above the card —
+  icon, title and lock/collapse affordances on one row — leaving the card a
+  clean frame for the picture; ports and resizing are unchanged.
+  The library became a floating icon rail over the canvas with a white add
+  button and a flyout panel, so opening it never pushes the graph sideways;
+  click the active tab to fold the flyout, or the top-bar toggle to hide the
+  rail. Its old drag-to-resize width is gone, the rail now sits on the
+  vertical middle of the left edge, and its flyout starts folded: the rail is
+  always there, but the panel that covers the graph waits for a click on a tab.
+- **The top bar floats in pills instead of a docked strip.** Identity and node
+  creation sit in a left cluster; history, files, search, view toggles and
+  preferences in two right clusters, all using the rail's rounded, blurred
+  shell. The canvas starts at the top edge of the window, and the clusters wrap
+  when the window narrows.
+- **Connection ports lean toward the pointer.** As the cursor comes within a few
+  pixels, a port wakes, takes on its accent glow and pulls a couple of pixels
+  toward the cursor before it is actually hovered; the existing hover ping and
+  the ring's hit area are unchanged.
+- **Video settings hang below the card, like the image node's.** The stage is the
+  whole card — a player, or a drop target printing the output size — and the
+  prompt, reference chips, job strip and generate control live in a panel fixed
+  under it. Opening that panel does not resize the node; it floats on the canvas,
+  and folding it leaves the card exactly as it was. The 调参 settings keep their
+  own panel beside the node, and expanding the prompt raises the box inside the
+  panel (up to 320px) instead of growing the node. Selecting another node closes
+  the panel, and a click (not a drag) on a filled node toggles it.
+- **Every new node starts square.** Text, image, video and audio nodes are all
+  created at 280×280, so the empty state is the same card everywhere; script
+  nodes are 520×520 and group frames 480×480. An audio node keeps its square
+  until a track is actually loaded and then collapses to the 294×78 waveform
+  strip. Opening a project moves nodes still sitting at an old default — the
+  280×200 card, 520×380 script or 480×360 group — onto the square, growing the
+  height and leaving their width alone; empty audio nodes at any stored default
+  join them.
+- **The image workbench prompt folds.** It starts as a two-line field and grows
+  to a paragraph with the same 展开/折起 control the video prompt uses. The node
+  and the canvas underneath never move.
+- **A picture or a clip is a way into its workbench.** A click on an image opens
+  the image workflow; a click on a loaded video's picture opens its shot settings.
+  The video's native control bar keeps its own clicks, so play, pause and seeking
+  are unchanged, and an empty card still asks for a file when its face is clicked
+  rather than its border.
+- **The middle of an empty node drags as well as uploads.** Empty image, video
+  and audio cards used to be a button carrying `nodrag`, so a press there could
+  not move the node and the only visible affordance swallowed drags. They are
+  plain surfaces now: a press that travels moves the node, and only a press that
+  stays within 4px asks for a file.
+- **The node library flyout is half its width.** Palette entries stack in a single
+  column inside a 132px sheet instead of a two-column 248px one, so it covers far
+  less of the graph while still listing every node type.
+- **The inspector starts hidden.** New sessions no longer open the right-hand
+  inspector; it is one click away in the top bar.
+- **Panel text is white where it matters.** In the image, video and audio panels
+  and in the video settings panel, values, labels and chips render in pure white;
+  section headings and secondary hints keep their grey.
 - **The shipped workflow now uses only nodes that ship with ComfyUI.** The
   template carried three third-party pieces plus four empty UI shells from a
   community build. All of them are gone: `SelfLiftH3Sampler` became
@@ -34,6 +165,43 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Fixed
 
+- **The image, audio and video cards open from their border too.** A media card
+  fills its whole frame, so the only border left was a single pixel and a press
+  on it either missed the node or landed on the video. All three cards now carry
+  a thin hit band along the inside of each edge that feeds the same click
+  handler, so a press on the frame toggles the panel while a drag that starts
+  there still moves the node — and on an empty card the border opens the
+  workbench instead of a file dialog. The band stays within the node, so a card
+  that fits does not report overflow, and resize handles and ports keep the
+  pixels they own.
+- **A tab closed inside the autosave window keeps its last edit.** The 1.2s
+  debounce that keeps dragging cheap was also the only path to disk, so hiding
+  the page or closing the tab inside that window dropped the change. Autosave
+  now flushes on `visibilitychange` and `pagehide`, and a write that was in
+  flight no longer marks the document saved if it changed while the write ran.
+- **Masked image runs keep the rest of the picture.** A remove or repaint run on
+  the image node returned a flat beige frame with only the painted blob redrawn.
+  `TextEncodeQwenImage21` emits an all-zero latent by design, and a noise mask on
+  zeros keeps zeros outside the paint, which decode to beige. The graph now
+  VAE-encodes the picture at the encoder's working size (`ImageScale` →
+  `VAEEncode`), masks that real latent, and composites the original back over the
+  decoded result, so everything outside the paint is byte-identical. Outpainting
+  uses the same latent and restores the interior through the inverted pad mask;
+  its result now has the padded size instead of a blurred copy of the source.
+  The removal marker is thresholded to a solid green fill and the sampler's mask
+  is grown 12px, which removes the green rim the first fix left along the brush
+  edge.
+- **A new video node opens as the editor, not the player.** The migration that
+  moves nodes saved before the folded strip treated the spec's own 400×520
+  default as a legacy footprint, so a node created from the palette arrived
+  already folded — a 240-wide player over an empty stage, with the prompt and the
+  generate controls hidden behind a click, which is the one thing a node made
+  from scratch needs. An empty node now opens at the full 400×520 and keeps that
+  size when selection moves elsewhere, because there is no clip to watch folded;
+  once a clip lands, folding and the automatic fold-on-deselect behave as before.
+  The folded player also gets the floor it needs: 240×150 replaces the editor's
+  280×340 minimum, which the resizer was using to pull a folded node back open
+  the moment its edge was touched.
 - **`SaveVideo` needs a flat `format`.** A `DynamicCombo` takes its container as
   the value and its nested choice as a sibling key — `format: "mp4"` plus
   `codec: {codec: "h264"}`. Passing the nested object passes validation and then

@@ -11,7 +11,14 @@
 
 import { Handle, NodeResizer, Position, type NodeProps } from '@xyflow/react'
 import { ChevronDown, ChevronRight, Lock } from 'lucide-react'
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import {
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type MouseEvent as ReactMouseEvent,
+  type ReactNode,
+} from 'react'
 
 import {
   NODE_SPECS,
@@ -34,14 +41,24 @@ import { useI18n, useUiStore } from '@/store/uiStore'
  */
 const PORT_SIZE = 20
 
-/** Accent colour per node kind. Kept in one place so edges can match nodes. */
+/**
+ * The title row floats above the card, the way a caption sits above a picture.
+ * Its 30px total (24 + 6 gap) is exactly what the old in-card header occupied,
+ * so node sizes, ports and the picture-fitting rule keep their old geometry.
+ */
+const HEADER_HEIGHT = 24
+const HEADER_GAP = 6
+const HEADER_TOTAL = HEADER_HEIGHT + HEADER_GAP
+
+/** Accent colour per node kind. Neutral by design: type is read from the icon
+ * and label, and the canvas keeps one monochrome palette. */
 export const KIND_COLOR: Record<NodeType, string> = {
-  text: '#8B96A8',
-  image: '#5B9DF9',
-  video: '#F2A65A',
-  audio: '#A78BFA',
-  script: '#4ECBB0',
-  group: '#7C8598',
+  text: '#9A9CA2',
+  image: '#C2C4C9',
+  video: '#ABADB3',
+  audio: '#94969C',
+  script: '#B6B8BE',
+  group: '#707278',
 }
 
 /** Display names, kept short so they fit the header at small zoom levels. */
@@ -87,6 +104,26 @@ export interface NodeShellProps {
    * which reads as "this node cannot load files".
    */
   onFileDrop?: (file: File) => void
+  /**
+   * Click handler for the node's own chrome.
+   *
+   * Node-level gestures (toggling a settings panel, for instance) need to see
+   * clicks on the node background without intercepting its buttons and fields;
+   * the handler sits on the root element so the node can filter the target.
+   */
+  onClick?: (event: ReactMouseEvent<HTMLDivElement>) => void
+  /**
+   * Widens the node's frame for clicking.
+   *
+   * A media card fills its whole border, so the only "frame" left is a single
+   * pixel — far too small to aim at. These strips claim the inner edge band of
+   * the card, on top of the media, so a press on the border reaches the same
+   * click handler as a press on the background. They stay inside the node: a
+   * strip hanging past it adds to `scrollHeight` and makes a node that fits
+   * look like it overflows. Resize controls sit above them, and a drag that
+   * starts on one still moves the node.
+   */
+  frameClick?: boolean
 }
 
 export function NodeShell({
@@ -104,13 +141,14 @@ export function NodeShell({
   busy = false,
   progress,
   onFileDrop,
+  onClick,
+  frameClick = false,
 }: NodeShellProps) {
   const storeNode = useCanvasStore((s) => s.doc.nodes.find((n) => n.id === rfProps.id))
   const toggleCollapse = useCanvasStore((s) => s.toggleCollapse)
   const toggleLock = useCanvasStore((s) => s.toggleLock)
   const resizeNode = useCanvasStore((s) => s.resizeNode)
   const setNodeTitle = useCanvasStore((s) => s.setNodeTitle)
-  const theme = useUiStore((s) => s.theme)
   const readOnly = useUiStore((s) => s.readOnly)
   const { t } = useI18n()
 
@@ -152,11 +190,10 @@ export function NodeShell({
     if (draftTitle.trim() !== title) setNodeTitle(rfProps.id, draftTitle)
   }
 
-  const isDark = theme === 'dark'
-  const surface = isDark ? '#1C1F26' : '#FFFFFF'
-  const border = selected ? accent : isDark ? '#2C3039' : '#DCE0E8'
-  const headerText = isDark ? '#C9CFDA' : '#3A4150'
-  const bodyText = isDark ? '#8E96A5' : '#606877'
+  const surface = 'rgb(var(--surface-1))'
+  const border = 'rgb(var(--line))'
+  const headerText = 'rgb(var(--ink-2))'
+  const selection = 'rgb(var(--accent))'
 
   const empty = isEmpty(nodeType, storeNode)
 
@@ -174,7 +211,9 @@ export function NodeShell({
    */
   const portStyle = (offset: number): CSSProperties =>
     ({
-      top: `calc(50% + ${offset}px)`,
+      // The card starts below the caption row, so its middle sits half a header
+      // lower than the node's middle. `transform` stays free for the hover scale.
+      top: `calc(50% + ${HEADER_TOTAL / 2}px + ${offset}px)`,
       marginTop: -PORT_SIZE / 2,
       '--port-color': accent,
     }) as CSSProperties
@@ -196,7 +235,7 @@ export function NodeShell({
           }}
           // The document owns node size, so a resize must be written back or it
           // silently reverts the next time the document changes.
-          onResizeEnd={(_event, params) => {
+          onResizeEnd={(_event: unknown, params: { width: number; height: number }) => {
             resizeNode(rfProps.id, { width: params.width, height: params.height }, {
               label: 'Resize node',
             })
@@ -205,23 +244,12 @@ export function NodeShell({
       ) : null}
 
       <div
-        className={`scenvo-node relative flex h-full w-full flex-col rounded-node
+        className={`scenvo-node relative flex h-full w-full flex-col
           ${locked ? 'is-locked' : ''}`}
-        style={{
-          background: surface,
-          border: `1px solid ${dragDepth > 0 ? accent : border}`,
-          // A selected node lifts: a ring in its own colour plus a deeper
-          // shadow. Without the depth cue, selection at low zoom is easy to miss.
-          boxShadow:
-            dragDepth > 0
-              ? `0 0 0 2px ${accent}, 0 0 22px -4px ${accent}`
-              : selected
-                ? `0 0 0 1px ${accent}, 0 10px 28px -12px rgba(0,0,0,.6)`
-                : '0 1px 2px rgba(0,0,0,.18), 0 8px 24px -14px rgba(0,0,0,.45)',
-        }}
         data-node-id={rfProps.id}
         data-node-type={nodeType}
         data-drop-active={dragDepth > 0 ? 'true' : undefined}
+        onClick={onClick}
         // Files can land anywhere on the node, not only on the empty-state box:
         // dropping one on a node that already has content replaces it, which is
         // what "load a file into this node" means once it is no longer empty.
@@ -271,62 +299,15 @@ export function NodeShell({
             : undefined
         }
       >
-        {/* Only the content is clipped, so the corners stay round. The ports are
-            rendered outside this box: clipping a 12px dot that straddles the
-            border left roughly a pixel of reachable area, and a connection that
-            cannot be grabbed is a connection that cannot be made. */}
-        <div className="relative flex h-full w-full flex-col overflow-hidden rounded-[inherit]">
-        {/* Type stripe: a 3px bar down the left edge. At small zoom the header
-            text is unreadable, but the stripe still says what kind of node this is. */}
-        <span
-          aria-hidden
-          className="absolute inset-y-0 left-0 w-[3px]"
-          style={{ background: accent, opacity: selected ? 1 : 0.72 }}
-        />
-
-        {/* Progress rides along the bottom edge of the header. A determinate
-            bar beats a spinner here: a clip takes minutes and "how far along"
-            is the only question anyone asks. */}
-        {busy ? (
-          <span
-            aria-hidden
-            data-node-progress
-            className="pointer-events-none absolute left-0 top-[30px] h-[2px] transition-[width] duration-300"
-            style={{
-              width: `${Math.round((progress ?? 0) * 100)}%`,
-              background: accent,
-              boxShadow: `0 0 8px ${accent}`,
-            }}
-          />
-        ) : null}
-
-        {/* Drop hint. The border change alone is easy to miss on a dark canvas
-            at low zoom, so the node also says what will happen. */}
-        {dragDepth > 0 ? (
-          <div
-            data-drop-hint
-            className="pointer-events-none absolute inset-0 z-[5] flex items-center justify-center
-              rounded-[inherit]"
-            style={{ background: `${accent}1A` }}
-          >
-            <span
-              className="rounded px-2 py-1 text-[11px] font-medium"
-              style={{ background: accent, color: '#12141A' }}
-            >
-              {t('node.dropToLoad')}
-            </span>
-          </div>
-        ) : null}
-
+        {/* The caption sits above the card. Keeping it 30px tall preserves the
+            old in-card header's total height, so node sizes and port centres do
+            not move when the chrome changes. */}
         <div
-          className="flex h-[30px] shrink-0 items-center gap-1.5 pl-3 pr-2"
-          style={{
-            background: isDark ? '#22262E' : '#F5F7FA',
-            borderBottom: collapsed ? 'none' : `1px solid ${isDark ? '#2C3039' : '#E7EAF0'}`,
-          }}
+          className="mb-1.5 flex shrink-0 items-center gap-1.5 px-1"
+          style={{ height: HEADER_HEIGHT }}
         >
           <span
-            className="flex h-4 w-4 shrink-0 items-center justify-center rounded"
+            className="flex h-4 w-4 shrink-0 items-center justify-center"
             style={{ color: accent }}
           >
             {icon}
@@ -336,7 +317,7 @@ export function NodeShell({
             <input
               ref={titleRef}
               data-title-input
-              className="nodrag min-w-0 flex-1 rounded bg-surface-1 px-1 text-[11.5px]
+              className="nodrag min-w-0 flex-1 rounded bg-surface-2 px-1 text-[11.5px]
                 font-medium ring-1 ring-inset"
               style={{ color: headerText, outlineColor: accent }}
               value={draftTitle}
@@ -376,10 +357,7 @@ export function NodeShell({
           )}
 
           {!collapsed && empty ? (
-            <span
-              className="shrink-0 rounded px-1 py-px text-[9.5px] font-medium leading-[14px]"
-              style={{ background: `${accent}1F`, color: accent }}
-            >
+            <span className="shrink-0 rounded bg-surface-2 px-1 py-px text-[9.5px] font-medium leading-[14px] text-ink-3">
               {t('node.badge.empty')}
             </span>
           ) : null}
@@ -389,8 +367,7 @@ export function NodeShell({
           {locked ? (
             <button
               type="button"
-              className="nodrag flex h-5 w-5 items-center justify-center rounded transition-colors hover:bg-black/10"
-              style={{ color: accent }}
+              className="nodrag flex h-5 w-5 items-center justify-center rounded text-ink-2 transition-colors hover:bg-surface-2 hover:text-ink-1"
               onClick={() => toggleLock(rfProps.id)}
               title={t('action.unlock')}
               aria-label={t('action.unlock')}
@@ -401,8 +378,7 @@ export function NodeShell({
 
           <button
             type="button"
-            className="nodrag flex h-5 w-5 items-center justify-center rounded transition-colors hover:bg-black/10"
-            style={{ color: bodyText }}
+            className="nodrag flex h-5 w-5 items-center justify-center rounded text-ink-2 transition-colors hover:bg-surface-2 hover:text-ink-1"
             onClick={() => toggleCollapse(rfProps.id)}
             title={collapsed ? t('action.expand') : t('action.collapse')}
             aria-label={collapsed ? t('action.expand') : t('action.collapse')}
@@ -410,6 +386,57 @@ export function NodeShell({
             {collapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
           </button>
         </div>
+
+        {/* The card below the caption owns the border and clipping. Ports stay
+            outside it: clipping a 12px ring that straddles the edge leaves
+            roughly a pixel of reachable area, and that connection cannot be made. */}
+        <div
+          className="relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-node"
+          style={{
+            background: surface,
+            border: `1px solid ${dragDepth > 0 || selected ? selection : border}`,
+            boxShadow:
+              dragDepth > 0
+                ? `0 0 0 1px ${selection}, 0 0 24px -6px ${selection}`
+                : selected
+                  ? `0 0 0 1px ${selection}, 0 18px 36px -24px rgba(0,0,0,.9)`
+                  : '0 14px 30px -24px rgba(0,0,0,.85)',
+          }}
+        >
+
+        {/* Progress rides along the card's top edge. A determinate bar beats a
+            spinner here: a clip takes minutes and "how far along" is the only
+            question anyone asks. */}
+        {busy ? (
+          <span
+            aria-hidden
+            data-node-progress
+            className="pointer-events-none absolute left-0 top-0 h-[2px] transition-[width] duration-300"
+            style={{
+              width: `${Math.round((progress ?? 0) * 100)}%`,
+              background: accent,
+              boxShadow: `0 0 8px ${accent}`,
+            }}
+          />
+        ) : null}
+
+        {/* Drop hint. The border change alone is easy to miss on a dark canvas
+            at low zoom, so the node also says what will happen. */}
+        {dragDepth > 0 ? (
+          <div
+            data-drop-hint
+            className="pointer-events-none absolute inset-0 z-[5] flex items-center justify-center
+              rounded-[inherit]"
+            style={{ background: `${accent}1A` }}
+          >
+            <span
+              className="rounded px-2 py-1 text-[11px] font-medium"
+              style={{ background: accent, color: '#12141A' }}
+            >
+              {t('node.dropToLoad')}
+            </span>
+          </div>
+        ) : null}
 
         {collapsed ? null : (
           <>
@@ -424,9 +451,9 @@ export function NodeShell({
                 className="flex h-[18px] shrink-0 items-center justify-between px-2.5 text-[9.5px]
                   tabular-nums"
                 style={{
-                  color: isDark ? '#6C737F' : '#8A919C',
-                  borderTop: `1px solid ${isDark ? '#252A32' : '#EEF1F5'}`,
-                  background: isDark ? '#1A1D23' : '#FAFBFC',
+                  color: 'rgb(var(--ink-3))',
+                  borderTop: `1px solid ${border}`,
+                  background: 'rgb(var(--surface-2) / 0.35)',
                 }}
               >
                 <span className="nowrap-ellipsis">{meta}</span>
@@ -437,6 +464,24 @@ export function NodeShell({
         )}
 
         </div>
+
+        {/* Border hit area. Four thin strips cover the card's inner edge so a
+            press on the frame is a press on the node, not on the media inside
+            it. They stay within the node's bounds — a strip hanging outside
+            adds to `scrollHeight`. */}
+        {frameClick ? (
+          <div
+            aria-hidden
+            data-node-frame
+            className="pointer-events-none absolute inset-x-0 bottom-0"
+            style={{ top: HEADER_TOTAL }}
+          >
+            <span className="pointer-events-auto absolute left-0 right-0 top-0 h-2" />
+            <span className="pointer-events-auto absolute bottom-0 left-0 right-0 h-2" />
+            <span className="pointer-events-auto absolute bottom-0 left-0 top-0 w-2" />
+            <span className="pointer-events-auto absolute bottom-0 right-0 top-0 w-2" />
+          </div>
+        ) : null}
 
         {!readOnly
           ? spec.inputs.map((port, index) => (
@@ -456,8 +501,8 @@ export function NodeShell({
                   className="pointer-events-none absolute right-full mr-2.5 hidden whitespace-nowrap
                     rounded px-1.5 py-0.5 text-[9.5px] font-medium"
                   style={{
-                    background: isDark ? '#2A2F38' : '#2C3138',
-                    color: '#E8EAED',
+                    background: 'rgb(var(--surface-3))',
+                    color: 'rgb(var(--ink-1))',
                     boxShadow: '0 2px 8px -2px rgba(0,0,0,.5)',
                   }}
                 >
@@ -483,8 +528,8 @@ export function NodeShell({
                   className="pointer-events-none absolute left-full ml-2.5 hidden whitespace-nowrap
                     rounded px-1.5 py-0.5 text-[9.5px] font-medium"
                   style={{
-                    background: isDark ? '#2A2F38' : '#2C3138',
-                    color: '#E8EAED',
+                    background: 'rgb(var(--surface-3))',
+                    color: 'rgb(var(--ink-1))',
                     boxShadow: '0 2px 8px -2px rgba(0,0,0,.5)',
                   }}
                 >

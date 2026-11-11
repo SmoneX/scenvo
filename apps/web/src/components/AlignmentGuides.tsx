@@ -32,7 +32,7 @@ export function AlignmentGuides({ guides }: { guides: Guide[] }) {
               y1={guide.from}
               x2={guide.position}
               y2={guide.to}
-              stroke="#F2A65A"
+              stroke="#C2C4C9"
               strokeWidth={1 / Math.max(zoom, 0.01)}
               strokeDasharray={`${4 / Math.max(zoom, 0.01)} ${3 / Math.max(zoom, 0.01)}`}
             />
@@ -43,7 +43,7 @@ export function AlignmentGuides({ guides }: { guides: Guide[] }) {
               y1={guide.position}
               x2={guide.to}
               y2={guide.position}
-              stroke="#F2A65A"
+              stroke="#C2C4C9"
               strokeWidth={1 / Math.max(zoom, 0.01)}
               strokeDasharray={`${4 / Math.max(zoom, 0.01)} ${3 / Math.max(zoom, 0.01)}`}
             />

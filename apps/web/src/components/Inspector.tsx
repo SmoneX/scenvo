@@ -23,15 +23,26 @@ import {
 } from 'lucide-react'
 
 import {
+  AUDIO_EMOTION_STRENGTH_RANGE,
+  AUDIO_SPEED_RANGE,
   DURATION_PRESETS,
+  IMAGE_MODES,
+  IMAGE_RESOLUTION_PRESETS,
+  IMAGE_SOURCE_RESOLUTION,
   LANDSCAPE_RATIOS,
   MAX_DURATION,
   MIN_DURATION,
   PORTRAIT_RATIOS,
   RESOLUTION_PRESETS,
   STEP_RANGE,
+  TTS_EMOTIONS,
+  TTS_LANGUAGES,
+  audioSpeed,
+  durationFactorForSpeed,
   durationToFrames,
   isExtendedDuration,
+  normalizeAudioParams,
+  normalizeImageParams,
   normalizeParams,
   randomSeed,
   ratioLabel,
@@ -161,6 +172,7 @@ function SingleNodeInspector({ nodeId }: { nodeId: string }) {
           <>
             <ImageDetails data={node.data as ImageNodeData} />
             <ImageTransform nodeId={node.id} data={node.data as ImageNodeData} />
+            <ImageParamsPanel nodeId={node.id} data={node.data as ImageNodeData} />
           </>
         ) : null}
         {node.type === 'video' ? (
@@ -169,7 +181,12 @@ function SingleNodeInspector({ nodeId }: { nodeId: string }) {
             <VideoParamsPanel nodeId={node.id} data={node.data as VideoNodeData} />
           </>
         ) : null}
-        {node.type === 'audio' ? <AudioDetails data={node.data as AudioNodeData} /> : null}
+        {node.type === 'audio' ? (
+          <>
+            <AudioDetails data={node.data as AudioNodeData} />
+            <AudioParamsPanel nodeId={node.id} data={node.data as AudioNodeData} />
+          </>
+        ) : null}
         {node.type === 'script' ? (
           <>
             <ScriptDetails data={node.data as ScriptNodeData} />
@@ -336,7 +353,7 @@ function VideoParamsPanel({ nodeId, data }: { nodeId: string; data: VideoNodeDat
         <div className="mt-1.5 flex items-center gap-2">
           <input
             data-inspector-duration
-            className="h-1 min-w-0 flex-1 cursor-pointer accent-[#F2A65A]"
+            className="h-1 min-w-0 flex-1 cursor-pointer accent-[#C2C4C9]"
             type="range"
             min={MIN_DURATION}
             max={MAX_DURATION}
@@ -410,6 +427,208 @@ function VideoParamsPanel({ nodeId, data }: { nodeId: string; data: VideoNodeDat
   )
 }
 
+/**
+ * Image-edit settings, mirroring the node's own panel.
+ *
+ * The aspect ratio is absent on purpose: the Qwen workflow's latent takes the
+ * first reference's shape, so the source picture already decides the frame.
+ * The four workflows differ only in that branch, so the mode switch is the one
+ * setting besides size and seed that every run shares.
+ */
+function ImageParamsPanel({ nodeId, data }: { nodeId: string; data: ImageNodeData }) {
+  const { t } = useI18n()
+  const updateImageParams = useCanvasStore((s) => s.updateImageParams)
+  const params = normalizeImageParams(data.params)
+
+  return (
+    <div className="mt-2 border-t border-line pt-2">
+      <SectionTitle>{t('image.editTitle')}</SectionTitle>
+
+      <Field label={t('image.mode')}>
+        <div className="grid grid-cols-4 gap-1">
+          {IMAGE_MODES.map((mode) => (
+            <Chip
+              key={mode}
+              label={t(`image.mode.${mode}`)}
+              active={params.mode === mode}
+              onClick={() => updateImageParams(nodeId, { mode })}
+              tone="image"
+            />
+          ))}
+        </div>
+      </Field>
+
+      <Field label={t('image.resolution')}>
+        <div className="grid grid-cols-5 gap-1">
+          <Chip
+            label={t('image.sourceSize')}
+            active={params.resolution === IMAGE_SOURCE_RESOLUTION}
+            onClick={() => updateImageParams(nodeId, { resolution: IMAGE_SOURCE_RESOLUTION })}
+            tone="image"
+          />
+          {IMAGE_RESOLUTION_PRESETS.map((preset) => (
+            <Chip
+              key={preset.value}
+              label={preset.label}
+              active={params.resolution === preset.value}
+              onClick={() => updateImageParams(nodeId, { resolution: preset.value })}
+              tone="image"
+            />
+          ))}
+        </div>
+      </Field>
+
+      <SeedField
+        value={params.seed}
+        onChange={(seed) => updateImageParams(nodeId, { seed })}
+        tone="image"
+      />
+    </div>
+  )
+}
+
+/** Voice, pacing and seed for the IndexTTS workflow. */
+function AudioParamsPanel({ nodeId, data }: { nodeId: string; data: AudioNodeData }) {
+  const { t } = useI18n()
+  const updateAudioParams = useCanvasStore((s) => s.updateAudioParams)
+  const params = normalizeAudioParams(data.params)
+
+  return (
+    <div className="mt-2 border-t border-line pt-2">
+      <SectionTitle>{t('audio.ttsTitle')}</SectionTitle>
+
+      <Field label={t('audio.language')}>
+        <div className="flex flex-wrap gap-1">
+          {TTS_LANGUAGES.map((language) => (
+            <Chip
+              key={language.id}
+              label={language.label}
+              active={params.language === language.id}
+              onClick={() => updateAudioParams(nodeId, { language: language.id })}
+              tone="audio"
+            />
+          ))}
+        </div>
+      </Field>
+
+      <Field label={t('audio.emotion')}>
+        <div className="grid grid-cols-3 gap-1">
+          <Chip
+            label={t('audio.emotionAuto')}
+            active={params.emotion === 'auto'}
+            onClick={() => updateAudioParams(nodeId, { emotion: 'auto' })}
+            tone="audio"
+          />
+          {TTS_EMOTIONS.map((emotion) => (
+            <Chip
+              key={emotion.id}
+              label={t(`audio.emotion.${emotion.id}`)}
+              active={params.emotion === emotion.id}
+              onClick={() => updateAudioParams(nodeId, { emotion: emotion.id })}
+              tone="audio"
+            />
+          ))}
+        </div>
+      </Field>
+
+      {params.emotion !== 'auto' ? (
+        <Field label={t('audio.emotionStrength')}>
+          <div className="flex items-center gap-2">
+            <input
+              data-inspector-emotion-strength
+              className="h-1 min-w-0 flex-1 cursor-pointer accent-[#C2C4C9]"
+              type="range"
+              min={AUDIO_EMOTION_STRENGTH_RANGE.min}
+              max={AUDIO_EMOTION_STRENGTH_RANGE.max}
+              step={AUDIO_EMOTION_STRENGTH_RANGE.step}
+              value={params.emotionStrength}
+              onChange={(event) =>
+                updateAudioParams(nodeId, { emotionStrength: Number(event.target.value) })
+              }
+              aria-label={t('audio.emotionStrength')}
+            />
+            <span className="w-10 shrink-0 text-right text-[10.5px] tabular-nums text-ink-2">
+              {Math.round(params.emotionStrength * 100)}%
+            </span>
+          </div>
+        </Field>
+      ) : null}
+
+      <Field label={t('audio.speed')}>
+        <div className="flex items-center gap-2">
+          <input
+            data-inspector-duration-factor
+            className="h-1 min-w-0 flex-1 cursor-pointer accent-[#C2C4C9]"
+            type="range"
+            min={AUDIO_SPEED_RANGE.min}
+            max={AUDIO_SPEED_RANGE.max}
+            step={AUDIO_SPEED_RANGE.step}
+            value={audioSpeed(params.durationFactor)}
+            onChange={(event) =>
+              updateAudioParams(nodeId, {
+                durationFactor: durationFactorForSpeed(Number(event.target.value)),
+              })
+            }
+            aria-label={t('audio.speed')}
+          />
+          <span className="w-10 shrink-0 text-right text-[10.5px] tabular-nums text-ink-2">
+            ×{audioSpeed(params.durationFactor).toFixed(2)}
+          </span>
+        </div>
+      </Field>
+
+      <SeedField
+        value={params.seed}
+        onChange={(seed) => updateAudioParams(nodeId, { seed })}
+        tone="audio"
+      />
+    </div>
+  )
+}
+
+/** Seed input plus a roll button, shared by the image and audio panels. */
+function SeedField({
+  value,
+  onChange,
+  tone,
+}: {
+  value: number | null
+  onChange: (seed: number | null) => void
+  tone: 'image' | 'audio'
+}) {
+  const { t } = useI18n()
+
+  return (
+    <Field label={t('video.seed')}>
+      <div className="flex gap-1">
+        <input
+          className="field"
+          type="number"
+          min={0}
+          step={1}
+          value={value ?? ''}
+          placeholder={t('video.randomSeed')}
+          aria-label={t('video.seed')}
+          onChange={(event) => {
+            const raw = event.target.value.trim()
+            onChange(raw === '' ? null : Number(raw))
+          }}
+        />
+        <button
+          type="button"
+          className={`flex h-7 w-7 shrink-0 items-center justify-center rounded border border-line
+            transition-colors hover:bg-surface-2 ${TONE_TEXT[tone]}`}
+          onClick={() => onChange(randomSeed())}
+          title={t('video.randomSeed')}
+          aria-label={t('video.randomSeed')}
+        >
+          <Dices size={12} />
+        </button>
+      </div>
+    </Field>
+  )
+}
+
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="mt-1.5">
@@ -421,22 +640,36 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
   )
 }
 
+type ParamTone = 'video' | 'image' | 'audio'
+
+const TONE_ACTIVE: Record<ParamTone, string> = {
+  video: 'border-kind-video/60 bg-kind-video/15 text-kind-video',
+  image: 'border-kind-image/60 bg-kind-image/15 text-kind-image',
+  audio: 'border-kind-audio/60 bg-kind-audio/15 text-kind-audio',
+}
+
+const TONE_TEXT: Record<ParamTone, string> = {
+  video: 'text-ink-2 hover:text-ink-1',
+  image: 'text-kind-image',
+  audio: 'text-kind-audio',
+}
+
 function Chip({
   label,
   active,
   onClick,
+  tone = 'video',
 }: {
   label: string
   active: boolean
   onClick: () => void
+  tone?: ParamTone
 }) {
   return (
     <button
       type="button"
       className={`h-6 flex-1 rounded border text-[10.5px] tabular-nums transition-colors ${
-        active
-          ? 'border-kind-video/60 bg-kind-video/15 text-kind-video'
-          : 'border-line text-ink-2 hover:bg-surface-2 hover:text-ink-1'
+        active ? TONE_ACTIVE[tone] : 'border-line text-ink-2 hover:bg-surface-2 hover:text-ink-1'
       }`}
       onClick={onClick}
       aria-pressed={active}
@@ -446,7 +679,8 @@ function Chip({
   )
 }
 
-function AudioDetails({ data }: { data: AudioNodeData }) {  const { t } = useI18n()
+function AudioDetails({ data }: { data: AudioNodeData }) {
+  const { t } = useI18n()
   return (
     <>
       <Row label={t('panel.file')} value={data.fileName ?? '—'} truncate />

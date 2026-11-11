@@ -153,6 +153,13 @@ The ring is drawn from one custom property (`--port-color`, set per node from
 its accent) so the stroke, the plus and the hover glow cannot drift apart, and
 a link's colour is predictable before it is drawn.
 
+Aiming starts before the pointer arrives. The canvas tracks the pointer and any
+port within 34 screen pixels wakes, takes on the accent glow and leans a few
+pixels toward the cursor. The lean is a `translate` custom property rather than
+part of `transform`, so it composes with the hover scale instead of replacing
+it; the state clears on pointer leave and on window blur, and the work is
+throttled to roughly thirty updates a second.
+
 **Media nodes expose exactly one input.** Not one per accepted kind: an image
 used to declare `prompt` (text) and `reference` (image), which put two dots on
 the same edge and asked the user to pick a type the app can infer. Anything
@@ -190,6 +197,23 @@ node passes an `onFileDrop`. Three details make it behave:
   canvas would light up every drop target it passed over.
 - **The drop stops propagation.** The canvas also listens for drops and creates a
   node from the file; without stopping here, dropping onto a node would do both.
+
+The same reasoning applies to clicking. On a card whose media fills the frame,
+the visible border is one pixel, and a press on it lands on the picture or the
+video element rather than the node — which reads as "the border does nothing".
+Image, audio and video cards therefore draw four thin strips over the inside of
+their edge band (`frameClick` in `NodeShell`). The strips sit inside the node's
+bounds on purpose: a hit area hanging past the edge adds to the element's
+`scrollHeight`, so a node that fits reports overflow. They carry no handler of
+their own; a press just bubbles to the node, so the drag-versus-click check still
+decides whether the gesture opens the panel or moves the card. Each card's click
+handler checks for the strip before its empty-state branch, so the border opens
+the workbench on an empty card instead of a file dialog. On a loaded video the
+picture itself is also a way in: the video's own click handler opens the panel
+and calls `preventDefault`, which keeps the same click from toggling playback;
+the native control bar along the bottom edge is left to play, pause and seek.
+Resize controls are raised above the strips and ports are outside them, so
+neither loses a pixel.
 
 ### 11. A data operation is a function call, not an event
 
@@ -285,6 +309,15 @@ The result is one size per shape — a 4:3 photo gets 277×258, a 9:16 portrait
 146×310, a 16:9 frame 300×219 — and the picture fills it instead of floating in
 the middle of it.
 
+An empty image node is 280×280, the same square every other card starts at; the
+picture's shape takes over only once a file lands. Size is stored in the
+document, so projects written when cards were 280×200 keep that box until
+something resizes them: `squareLegacyNodes` in `apps/web/src/lib/hydrate.ts`
+grows the height of an empty node still sitting at exactly an old default when
+the project opens. Filled pictures are left alone — a 1.4:1 picture can sit at
+280×200 legitimately — and the change is not an edit, so it stays out of the
+undo stack and does not mark the document dirty.
+
 Two consequences worth knowing:
 
 - **The size is written with the media, in one commit.** `applyMedia` does data
@@ -294,6 +327,26 @@ Two consequences worth knowing:
 - **A crop re-fits too.** Crops are stored normalised, so the frame follows the
   visible slice: cutting a landscape photo down to a portrait slice gives a
   portrait node rather than a portrait picture inside a wide box.
+
+### 15. Other tabs are told, not synchronised
+
+Two tabs of Scenvo share one IndexedDB but receive no change events from it, and
+ComfyUI's queue is global while each tab's task list is not. Both gaps are closed
+with advisory messages over a `BroadcastChannel` (`scenvo:tabs`), not a server:
+
+- `doc-saved` carries a project id. A tab showing that project reloads it only
+  when it is clean; a dirty tab keeps its edits, so last-write-wins never costs
+  someone their work.
+- `tasks` mirrors the task list so both panels agree while a run is live. The
+  receiving tab applies progress with `quiet: true`, so mirrored progress does
+  not mark the document dirty.
+
+The channel never delivers to its sender, and nothing here is required for
+correctness: without `BroadcastChannel` the app loses only the cross-tab view.
+Task discovery runs the other way — `refreshQueue` reads the server's queue and
+recent history, and prompts not owned by this document, this session, or the
+local task list are shown as external. Another client's finished output is
+displayed but never imported here.
 
 ## React Flow integration
 

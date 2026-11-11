@@ -21,8 +21,15 @@ import { Toasts } from '@/components/Toasts'
 import { TopBar } from '@/components/TopBar'
 import { useShortcuts } from '@/hooks/useShortcuts'
 import { listProjects, putProject } from '@/lib/db'
-import { compactLegacyAudioNodes, fitLegacyImageNodes, hydrateMediaPreviews } from '@/lib/hydrate'
+import {
+  compactLegacyAudioNodes,
+  fitLegacyImageNodes,
+  hydrateMediaPreviews,
+  squareLegacyNodes,
+} from '@/lib/hydrate'
+import { broadcastTasks, subscribeTabMessages } from '@/lib/tabSync'
 import { useCanvasStore } from '@/store/canvasStore'
+import { useComfyStore } from '@/providers/comfy/comfyStore'
 import { reconcile, startMonitoring, stopMonitoring } from '@/providers/comfy/runtime'
 import { startAutosave, useProjectStore } from '@/store/projectStore'
 import { applyTheme, useI18n, useUiStore } from '@/store/uiStore'
@@ -31,9 +38,7 @@ export function App() {
   const theme = useUiStore((s) => s.theme)
   const inspectorOpen = useUiStore((s) => s.inspectorOpen)
   const libraryOpen = useUiStore((s) => s.libraryOpen)
-  const libraryWidth = useUiStore((s) => s.libraryWidth)
   const inspectorWidth = useUiStore((s) => s.inspectorWidth)
-  const setLibraryWidth = useUiStore((s) => s.setLibraryWidth)
   const setInspectorWidth = useUiStore((s) => s.setInspectorWidth)
   const pushToast = useUiStore((s) => s.pushToast)
   const { t } = useI18n()
@@ -63,6 +68,78 @@ export function App() {
   // Autosave runs for the whole session; the cleanup cancels a pending write.
   useEffect(() => startAutosave(), [])
 
+  // Ask for persistent storage so the browser cannot evict local projects under
+  // disk pressure. Chrome may decline until the site has engagement, so the
+  // first interaction is a second attempt; the status bar mirrors the result.
+  useEffect(() => {
+    void useProjectStore.getState().protectStorage()
+    const retry = () => {
+      void useProjectStore.getState().protectStorage()
+    }
+    window.addEventListener('pointerdown', retry, { once: true })
+    return () => window.removeEventListener('pointerdown', retry)
+  }, [])
+
+  /**
+   * Mirrors this tab's tasks to other tabs.
+   *
+   * A render keeps producing progress after the tab that started it loses
+   * focus; without this the other tab's panel would sit at whatever it last
+   * loaded. The channel helper throttles to four messages a second.
+   */
+  useEffect(() => {
+    let last = useComfyStore.getState().tasks
+    return useComfyStore.subscribe((state) => {
+      if (state.tasks === last) return
+      last = state.tasks
+      broadcastTasks(state.tasks)
+    })
+  }, [])
+
+  /**
+   * Follows the other tab.
+   *
+   * A save elsewhere reloads this tab from the copy on disk — but only when
+   * nothing is unsaved here, because last-write-wins is the wrong answer for
+   * two people typing in one document. Live task updates are applied quietly
+   * so this tab does not autosave job progress it does not own.
+   */
+  useEffect(() => {
+    return subscribeTabMessages((message) => {
+      if (message.type === 'doc-saved') {
+        const canvas = useCanvasStore.getState()
+        if (canvas.doc.meta.id !== message.projectId || canvas.dirty) return
+        void useProjectStore
+          .getState()
+          .openProject(message.projectId)
+          .then((opened) => {
+            if (opened) void hydrateMediaPreviews()
+          })
+        return
+      }
+
+      useComfyStore.getState().mergeTasks(message.tasks)
+      const canvas = useCanvasStore.getState()
+      for (const task of message.tasks) {
+        const node = canvas.doc.nodes.find(
+          (entry) =>
+            (entry.data as { job?: { promptId?: string } }).job?.promptId === task.promptId,
+        )
+        if (!node) continue
+        canvas.patchJob(
+          node.id,
+          {
+            status: task.status,
+            progress: task.progress,
+            currentNode: task.currentNode,
+            message: task.message,
+          },
+          { quiet: true },
+        )
+      }
+    })
+  }, [])
+
   /**
    * Reconnect media whenever a project becomes the open one.
    *
@@ -75,12 +152,13 @@ export function App() {
     let cancelled = false
 
     const reconnect = (projectId: string) => {
-      // Sizes first: a document written before the audio node was compacted or
-      // before image nodes took their picture's shape still carries an old
-      // default, and the point of both changes is that those nodes are the wrong
-      // size to leave as they were.
+      // Sizes first: a document written before the audio node was compacted,
+      // before image nodes took their picture's shape, or before every default
+      // became square still carries an old default, and the point of those
+      // changes is that those nodes are the wrong size to leave as they were.
       compactLegacyAudioNodes()
       fitLegacyImageNodes()
+      squareLegacyNodes()
 
       void hydrateMediaPreviews().catch((error: Error) => {
         if (!cancelled) pushToast(`Could not reconnect media: ${error.message}`, 'error')
@@ -142,24 +220,10 @@ export function App() {
   }, [pushToast, t])
 
   return (
-    <div className="flex h-full flex-col overflow-hidden bg-surface-0">
+    <div className="relative flex h-full flex-col overflow-hidden bg-surface-0">
       <TopBar />
 
       <div className="flex min-h-0 flex-1">
-        {libraryOpen ? (
-          <>
-            <div style={{ width: libraryWidth }} className="flex min-h-0 shrink-0">
-              <LibraryPanel />
-            </div>
-            <ResizeHandle
-              side="left"
-              width={libraryWidth}
-              onResize={setLibraryWidth}
-              label={t('panel.library')}
-            />
-          </>
-        ) : null}
-
         <OutlinePanel />
 
         <main className="relative min-w-0 flex-1">
@@ -168,6 +232,9 @@ export function App() {
               pushToast(`Unsupported file type: ${fileName}`, 'error')
             }
           />
+          {/* Chrome floats over the canvas: the rail is a viewport control, not
+              a column, so it must not push the graph sideways. */}
+          {libraryOpen ? <LibraryPanel /> : null}
           <ArrangeBar />
           <div className="pointer-events-none absolute bottom-3 left-3 z-20">
             <NodeNavigator />

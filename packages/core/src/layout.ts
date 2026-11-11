@@ -137,10 +137,13 @@ export function computeLayout(
   // Groups are wrapped around whatever ended up inside them. Members are never
   // shifted: the layered arrangement above already chose their positions, and
   // moving them again would break the layering for the sake of the frame.
-  let belowGraph = Math.max(
-    0,
-    ...[...positions.values()].map((p) => p.y),
-  )
+  // The lowest edge of the arrangement, not just its lowest top-left corner: a
+  // tall node's bottom is what a frame parked "below the graph" has to clear.
+  const heights = new Map(flowNodes.map((node) => [node.id, node.size.height]))
+  let belowGraph = 0
+  for (const [id, position] of positions) {
+    belowGraph = Math.max(belowGraph, position.y + (heights.get(id) ?? 0))
+  }
 
   for (const group of groups) {
     // Which nodes belong to this group is judged by their *old* positions —

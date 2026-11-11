@@ -47,10 +47,23 @@ const IN_TEXT: PortSpec = { id: 'prompt', label: 'Prompt', kind: 'text', require
  */
 const IN_REFERENCE: PortSpec = { id: 'reference', label: 'Reference', kind: 'any', multiple: true }
 
+/**
+ * The audio node's only input.
+ *
+ * Speech needs two things — the line to say and the voice to say it in — but
+ * which one a wire carries is something the node can tell by itself: a text node
+ * is the line, an audio node is the voice. A port per kind would ask the user to
+ * make a choice the graph already makes, and would put two dots on the same edge
+ * of a 78px node.
+ */
+const IN_AUDIO: PortSpec = { id: 'reference', label: 'Text / Audio', kind: 'any', multiple: true }
+
 export const NODE_SPECS: Record<NodeType, NodeTypeSpec> = {
   text: {
     type: 'text',
-    size: { width: 300, height: 200 },
+    // Every node starts as the same square, so a fresh canvas reads as a set of
+    // equal cards instead of five different default sizes.
+    size: { width: 280, height: 280 },
     minSize: { width: 180, height: 96 },
     inputs: [],
     outputs: [{ id: 'out', label: 'Text', kind: 'text' }],
@@ -61,17 +74,18 @@ export const NODE_SPECS: Record<NodeType, NodeTypeSpec> = {
     // (see `fitImageNodeSize`), so this is only the size of an empty node — big
     // enough to say "drop a picture here" and small enough not to reserve the
     // canvas for a picture that may never arrive.
-    size: { width: 280, height: 200 },
+    size: { width: 280, height: 280 },
     minSize: { width: 140, height: 120 },
     inputs: [IN_REFERENCE],
     outputs: [{ id: 'out', label: 'Image', kind: 'image' }],
   },
   video: {
     type: 'video',
-    // Taller than the other media nodes: a video node carries its prompt, a row
-    // of references and a row of generation controls, not just a preview.
-    size: { width: 400, height: 520 },
-    minSize: { width: 280, height: 340 },
+    // The card is the player, nothing else: prompt, references and generate
+    // controls live in a panel that hangs below the node, so an empty node is
+    // the same 280×280 card as every other new node.
+    size: { width: 280, height: 280 },
+    minSize: { width: 240, height: 150 },
     /**
      * One input, one output.
      *
@@ -87,18 +101,22 @@ export const NODE_SPECS: Record<NodeType, NodeTypeSpec> = {
   },
   audio: {
     type: 'audio',
-    // Long and low: a waveform is a horizontal object, and a tall box wastes
-    // canvas on empty space either side of it. 294×78 is the previous 420×112 at
-    // 70% — the node reads the same at a glance but occupies noticeably less of
-    // a graph that is mostly pictures.
-    size: { width: 294, height: 78 },
+    // An empty audio node is the standard square. Once a recording or a take is
+    // loaded it collapses to a 294×78 waveform strip, because a waveform is a
+    // horizontal object and a tall box wastes canvas either side of it.
+    size: { width: 280, height: 280 },
     minSize: { width: 168, height: 72 },
-    inputs: [IN_TEXT],
+    /**
+     * One input, one output. A line wired from a text node and a voice wired
+     * from an audio node both land here; the workflow tells them apart by the
+     * source node's type.
+     */
+    inputs: [IN_AUDIO],
     outputs: [{ id: 'out', label: 'Audio', kind: 'audio' }],
   },
   script: {
     type: 'script',
-    size: { width: 520, height: 380 },
+    size: { width: 520, height: 520 },
     minSize: { width: 320, height: 200 },
     inputs: [IN_TEXT],
     outputs: [
@@ -108,7 +126,7 @@ export const NODE_SPECS: Record<NodeType, NodeTypeSpec> = {
   },
   group: {
     type: 'group',
-    size: { width: 480, height: 360 },
+    size: { width: 480, height: 480 },
     minSize: { width: 160, height: 120 },
     inputs: [],
     outputs: [],
@@ -168,6 +186,9 @@ export function portKind(
 const LEGACY_INPUT_ALIASES: Partial<Record<NodeType, Record<string, string>>> = {
   image: { prompt: 'reference' },
   video: { ref: 'reference' },
+  // The audio node's line used to have its own `prompt` port before the two
+  // inputs were collapsed into one.
+  audio: { prompt: 'reference' },
 }
 
 /**

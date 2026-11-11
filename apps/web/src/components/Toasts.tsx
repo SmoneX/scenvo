@@ -18,7 +18,7 @@ const ICONS: Record<ToastKind, typeof Info> = {
 
 const COLORS: Record<ToastKind, string> = {
   info: 'text-accent',
-  success: 'text-kind-script',
+  success: 'text-success',
   error: 'text-kind-danger',
 }
 

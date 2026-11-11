@@ -9,7 +9,9 @@
  * inspected without Scenvo itself.
  */
 
+import type { AudioGenerationParams } from './audioGeneration.js'
 import type { VideoGenerationParams } from './generation.js'
+import type { ImageEditParams } from './imageGeneration.js'
 
 /** The kind of value that can travel along an edge. */
 export type PortKind = 'text' | 'image' | 'video' | 'audio' | 'any'
@@ -108,6 +110,19 @@ export interface ImageNodeData extends NodeDataBase, MediaAssetRef {
    * Producing a real cropped file is an explicit action that creates a new node.
    */
   crop?: CropRect
+  /**
+   * Painted mask for the removal and repaint workflows.
+   *
+   * Stored as a full-size white-on-black picture, so it survives a reload and
+   * maps back onto the source without knowing anything about the brush that drew
+   * it. `maskPreviewUrl` is an object URL like `previewUrl` and is dropped on
+   * save.
+   */
+  maskAssetId?: string
+  maskPreviewUrl?: string
+  /** Mode, resolution, seed and outpaint border for the Qwen turbo workflows. */
+  params?: ImageEditParams
+  job?: GenerationJob
 }
 
 /** A rectangle in normalised source-image coordinates. */
@@ -154,6 +169,9 @@ export interface AudioNodeData extends NodeDataBase, MediaAssetRef {
   prompt?: string
   /** Playback volume 0..1. */
   volume?: number
+  /** Language, speed and seed for the IndexTTS workflow. */
+  params?: AudioGenerationParams
+  job?: GenerationJob
 }
 
 export interface ScriptNodeData extends NodeDataBase {

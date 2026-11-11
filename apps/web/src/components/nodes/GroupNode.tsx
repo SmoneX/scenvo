@@ -24,7 +24,7 @@ export function GroupNode(props: NodeProps) {
 
   const data = (node?.data ?? { label: 'Group' }) as GroupNodeData
   const selected = Boolean(props.selected)
-  const accent = data.color ?? '#7C8598'
+  const accent = data.color ?? '#707278'
 
   return (
     <>

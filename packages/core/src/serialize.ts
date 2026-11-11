@@ -11,10 +11,14 @@
 
 import { nanoid } from 'nanoid'
 
+import { normalizeAudioParams } from './audioGeneration.js'
 import { normalizeParams } from './generation.js'
+import { normalizeImageParams } from './imageGeneration.js'
 import { documentSchema } from './schema.js'
 import { DOCUMENT_VERSION } from './types.js'
+import type { AudioGenerationParams } from './audioGeneration.js'
 import type { VideoGenerationParams } from './generation.js'
+import type { ImageEditParams } from './imageGeneration.js'
 import type { ScenvoDocument, ScenvoEdge, ScenvoNode } from './types.js'
 
 export const SCV_EXTENSION = '.scv'
@@ -45,9 +49,9 @@ export function createDocument(name = 'Untitled project'): ScenvoDocument {
 function stripEphemeral(nodes: readonly ScenvoNode[]): ScenvoNode[] {
   return nodes.map((node) => {
     const data = node.data as Record<string, unknown>
-    if (!('previewUrl' in data)) return node
+    if (!('previewUrl' in data) && !('maskPreviewUrl' in data)) return node
 
-    const { previewUrl: _dropped, ...rest } = data
+    const { previewUrl: _dropped, maskPreviewUrl: _droppedMask, ...rest } = data
     return { ...node, data: rest } as ScenvoNode
   })
 }
@@ -72,21 +76,41 @@ export function normalizeDocument(doc: ScenvoDocument): ScenvoDocument {
 /**
  * Clamps per-node data on the way out.
  *
- * Generation parameters go through `normalizeParams` so a hand-edited project
- * cannot persist a request the chosen model would reject — the file always
+ * Generation parameters go through their model's normaliser so a hand-edited
+ * project cannot persist a request ComfyUI would reject — the file always
  * describes something runnable.
  */
 function normalizeNode(node: ScenvoNode): ScenvoNode {
   const stripped = stripEphemeral([node])[0] as ScenvoNode
-  if (node.type !== 'video') return stripped
 
-  const data = node.data as { params?: Partial<VideoGenerationParams> }
-  if (!data.params) return stripped
+  if (node.type === 'video') {
+    const video = stripped.data as { params?: Partial<VideoGenerationParams> }
+    if (!video.params) return stripped
+    return {
+      ...stripped,
+      data: { ...(stripped.data as object), params: normalizeParams(video.params) },
+    } as ScenvoNode
+  }
 
-  return {
-    ...stripped,
-    data: { ...(stripped.data as object), params: normalizeParams(data.params) },
-  } as ScenvoNode
+  if (node.type === 'image') {
+    const image = stripped.data as { params?: Partial<ImageEditParams> }
+    if (!image.params) return stripped
+    return {
+      ...stripped,
+      data: { ...(stripped.data as object), params: normalizeImageParams(image.params) },
+    } as ScenvoNode
+  }
+
+  if (node.type === 'audio') {
+    const audio = stripped.data as { params?: Partial<AudioGenerationParams> }
+    if (!audio.params) return stripped
+    return {
+      ...stripped,
+      data: { ...(stripped.data as object), params: normalizeAudioParams(audio.params) },
+    } as ScenvoNode
+  }
+
+  return stripped
 }
 
 /**
@@ -121,6 +145,8 @@ const DATA_KEY_ORDER: Record<string, string[]> = {
     'flipY',
     'crop',
     'prompt',
+    'params',
+    'job',
     'alt',
     'previewUrl',
     'note',
@@ -148,6 +174,8 @@ const DATA_KEY_ORDER: Record<string, string[]> = {
     'volume',
     'waveform',
     'prompt',
+    'params',
+    'job',
     'previewUrl',
     'note',
   ],
@@ -181,7 +209,11 @@ const NODE_KEY_ORDER = [
 
 const EDGE_KEY_ORDER = ['id', 'source', 'target', 'sourceHandle', 'targetHandle', 'kind']
 
-const PARAM_KEY_ORDER = ['aspectRatio', 'megapixels', 'duration', 'steps', 'seed']
+const PARAM_KEY_ORDER: Record<string, string[]> = {
+  video: ['aspectRatio', 'megapixels', 'duration', 'steps', 'seed'],
+  image: ['resolution', 'seed'],
+  audio: ['language', 'durationFactor', 'emotion', 'emotionStrength', 'seed'],
+}
 
 const JOB_KEY_ORDER = [
   'status',
@@ -263,9 +295,9 @@ function canonicalNode(node: ScenvoNode): Record<string, unknown> {
     if (crop) orderedData.crop = orderKeys(crop, CROP_KEY_ORDER)
   }
 
-  if (node.type === 'video') {
+  if (node.type === 'image' || node.type === 'video' || node.type === 'audio') {
     const params = data.params as Record<string, unknown> | undefined
-    if (params) orderedData.params = orderKeys(params, PARAM_KEY_ORDER)
+    if (params) orderedData.params = orderKeys(params, PARAM_KEY_ORDER[node.type] ?? [])
 
     const job = data.job as Record<string, unknown> | undefined
     if (job) orderedData.job = orderKeys(job, JOB_KEY_ORDER)

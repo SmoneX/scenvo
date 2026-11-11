@@ -168,6 +168,42 @@ await sleep(2600)
 const hasHook = await evaluate(`Boolean(window.__scenvo)`)
 assert(hasHook, 'the development store hook is available')
 
+// The rail is visible from the start, but its flyout — where the node palette
+// lives — waits for a click on a tab, so the rest of the suite opens it the way
+// a person would.
+const railAtBoot = await evaluate(`Boolean(document.querySelector('[data-tab="nodes"]'))`)
+assert(railAtBoot, 'the left rail is visible at boot')
+const flyoutShutAtBoot = await evaluate(`!document.querySelector('[data-palette]')`)
+assert(flyoutShutAtBoot, 'the flyout starts closed')
+await evaluate(`document.querySelector('[data-tab="nodes"]').click()`)
+await sleep(400)
+
+// ---------------------------------------------------------------------------
+// 0. The brand mark is a project menu
+// ---------------------------------------------------------------------------
+
+console.log('\nBrand menu')
+const brand = await evaluate(`(async () => {
+  document.querySelector('[data-action="brand-menu"]').click();
+  await new Promise((r) => setTimeout(r, 150));
+  const menu = document.querySelector('[data-brand-menu]');
+  const labels = menu
+    ? [...menu.querySelectorAll('[role="menuitem"]')].map((b) => b.textContent.trim())
+    : [];
+  document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 150));
+  return { labels, closed: !document.querySelector('[data-brand-menu]') };
+})()`)
+console.log(`  info  ${JSON.stringify(brand)}`)
+assert(brand.labels.length === 3, `the brand menu offers three project actions (${brand.labels.join(' / ')})`)
+assert(
+  brand.labels.some((l) => l.includes('新建')) &&
+    brand.labels.some((l) => l.includes('导入')) &&
+    brand.labels.some((l) => l.includes('导出')),
+  'new, import and export are all there',
+)
+assert(brand.closed, 'clicking outside closes it')
+
 // ---------------------------------------------------------------------------
 // 1. Ports are centred
 // ---------------------------------------------------------------------------
@@ -185,7 +221,9 @@ const centred = await evaluate(`(() => {
   for (const node of document.querySelectorAll('.react-flow__node')) {
     const body = node.querySelector('.scenvo-node');
     if (!body) continue;
-    const bodyRect = body.getBoundingClientRect();
+    // The caption floats above the card, so the visible middle is the card's.
+    const card = body.querySelector('.rounded-node') ?? body;
+    const bodyRect = card.getBoundingClientRect();
     const mid = bodyRect.top + bodyRect.height / 2;
     for (const handle of node.querySelectorAll('.react-flow__handle')) {
       const r = handle.getBoundingClientRect();
@@ -435,6 +473,106 @@ assert(upload.scheme === 'blob', 'the picture is served from the asset store')
 assert(Boolean(upload.title), `the node carries a name (${upload.title})`)
 
 // ---------------------------------------------------------------------------
+// 3b. An empty image node's border opens the workbench; its prompt folds
+// ---------------------------------------------------------------------------
+
+console.log('\nImage workbench')
+const workbench = await evaluate(`(async () => {
+  const store = window.__scenvo.canvas;
+  const id = store.getState().addNode('image', { x: 40, y: 1180 });
+  await new Promise((r) => setTimeout(r, 500));
+
+  const node = document.querySelector('[data-node-id="' + id + '"]');
+  const strip = node?.querySelector('[data-node-frame] span');
+  const bounds = strip.getBoundingClientRect();
+  const at = {
+    bubbles: true,
+    cancelable: true,
+    clientX: Math.round(bounds.left + bounds.width / 2),
+    clientY: Math.round(bounds.top + bounds.height / 2),
+  };
+  strip.dispatchEvent(new PointerEvent('pointerdown', at));
+  strip.dispatchEvent(new MouseEvent('click', at));
+  await new Promise((r) => setTimeout(r, 400));
+
+  const panel = [...document.querySelectorAll('[data-media-panel]')].find(
+    (el) => el.dataset.mediaPanel === 'image-edit',
+  );
+  const field = panel?.querySelector('[data-image-prompt]');
+  const expand = panel?.querySelector('[data-action="image-prompt-expand"]');
+  // Style height, not the bounding rect: the canvas transform scales the rect
+  // and this node sits on a canvas that is zoomed to fit.
+  const height = () => (field ? Math.round(parseFloat(field.style.height) || 0) : null);
+  const collapsed = height();
+
+  expand?.click();
+  await new Promise((r) => setTimeout(r, 250));
+  const expanded = height();
+  expand?.click();
+  await new Promise((r) => setTimeout(r, 250));
+  const restored = height();
+
+  return {
+    id,
+    panelOpen: Boolean(panel),
+    hasExpand: Boolean(expand),
+    collapsed,
+    expanded,
+    restored,
+    title: panel?.querySelector('[data-panel-title]')?.textContent ?? null,
+  };
+})()`)
+console.log(`  info  ${JSON.stringify(workbench)}`)
+assert(workbench.panelOpen, 'clicking an empty image node border opens its workbench')
+assert(workbench.hasExpand, 'the image prompt has a fold control')
+assert((workbench.collapsed ?? 999) < 80, `it starts folded (${workbench.collapsed}px)`)
+assert(workbench.expanded === 320, `expanding gives it a paragraph (${workbench.expanded}px)`)
+assert(workbench.restored === workbench.collapsed, 'folding again returns the earlier height')
+
+// ---------------------------------------------------------------------------
+// 3c. A workbench title renames the node it belongs to
+// ---------------------------------------------------------------------------
+
+const renamedPanel = await evaluate(`(async () => {
+  const panel = [...document.querySelectorAll('[data-media-panel]')].find(
+    (el) => el.dataset.mediaPanel === 'image-edit',
+  );
+  panel.querySelector('[data-panel-title]').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 200));
+
+  const input = panel.querySelector('[data-panel-title-input]');
+  const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+  setValue.call(input, '镜头参考');
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 80));
+  input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  await new Promise((r) => setTimeout(r, 300));
+
+  const node = document.querySelector('[data-node-id="' + ${JSON.stringify(workbench.id)} + '"]');
+  return {
+    title: panel.querySelector('[data-panel-title]')?.textContent ?? null,
+    caption: node?.querySelector('[data-node-title]')?.textContent ?? null,
+    stored: window.__scenvo.canvas.getState().doc.nodes.find((n) => n.id === '${workbench.id}')?.title,
+  };
+})()`)
+console.log(`  info  ${JSON.stringify(renamedPanel)}`)
+assert(renamedPanel.stored === '镜头参考', 'the panel title edits the node title')
+assert(renamedPanel.title === '镜头参考' && renamedPanel.caption === '镜头参考', 'panel and caption agree')
+
+// Leave the canvas as the next sections expect it.
+await evaluate(`(() => {
+  const panel = [...document.querySelectorAll('[data-media-panel]')].find(
+    (el) => el.dataset.mediaPanel === 'image-edit',
+  );
+  panel?.querySelector('header button')?.click();
+})()`)
+await sleep(250)
+assert(
+  await evaluate(`!document.querySelector('[data-media-panel]')`),
+  'the workbench closes again',
+)
+
+// ---------------------------------------------------------------------------
 // 3. Duplicate keeps the picture — driven through the context menu
 // ---------------------------------------------------------------------------
 
@@ -577,6 +715,8 @@ console.log('\nPanels')
 const panels = await evaluate(`(async () => {
   const ui = window.__scenvo.ui;
   const hadTabs = Boolean(document.querySelector('[data-tab]'));
+  // The inspector starts hidden too; the top-bar toggle is what brings it in.
+  const inspectorInitiallyHidden = !document.querySelector('aside');
 
   document.querySelector('[data-action="toggle-library"]').click();
   await new Promise((r) => setTimeout(r, 400));
@@ -585,11 +725,17 @@ const panels = await evaluate(`(async () => {
 
   document.querySelector('[data-action="toggle-inspector"]').click();
   await new Promise((r) => setTimeout(r, 400));
-  const inspectorGone = !document.querySelector('[data-panel="inspector"], aside');
+  const inspectorShown = Boolean(document.querySelector('aside'));
+
+  document.querySelector('[data-action="toggle-inspector"]').click();
+  await new Promise((r) => setTimeout(r, 400));
+  const inspectorGone = !document.querySelector('aside');
 
   return {
     hadTabs,
     libraryGone,
+    inspectorInitiallyHidden,
+    inspectorShown,
     inspectorGone,
     libraryOpen: ui.getState().libraryOpen,
     inspectorOpen: ui.getState().inspectorOpen,
@@ -600,6 +746,9 @@ const panels = await evaluate(`(async () => {
 
 console.log(`  info  ${JSON.stringify({ ...panels, stored: '…' })}`)
 assert(panels.hadTabs, 'the left panel is present to begin with')
+assert(panels.inspectorInitiallyHidden, 'the inspector starts hidden')
+assert(panels.inspectorShown, 'the top-bar toggle opens it')
+assert(panels.inspectorGone && panels.inspectorOpen === false, 'and clicking again closes it')
 assert(panels.libraryGone, 'the left panel collapses')
 assert(panels.libraryOpen === false, 'the store records it as closed')
 assert(
@@ -624,6 +773,10 @@ const progress = await evaluate(`(async () => {
   const state = store.getState();
   const id = state.addNode('video', { x: 900, y: 120 });
   await new Promise((r) => setTimeout(r, 600));
+
+  // The prompt and the job strip live in the panel that hangs below the card.
+  document.querySelector('[data-node-id="' + id + '"] [data-action="video-details"]')?.click();
+  await new Promise((r) => setTimeout(r, 500));
 
   store.getState().updateNodeData(id, {
     prompt: 'a lighthouse in fog',
@@ -653,35 +806,61 @@ assert(progress.barWidth === '42%', `the progress bar matches (${progress.barWid
 assert(progress.expand, 'the prompt has an expand control')
 
 // ---------------------------------------------------------------------------
-// 6. Prompt expand grows the node and restores it
+// 6. Prompt expand grows the box, and never the node or the stage
 // ---------------------------------------------------------------------------
 
 console.log('\nPrompt expand')
 const expand = await evaluate(`(async () => {
   const store = window.__scenvo.canvas;
-  const video = store.getState().doc.nodes.find((n) => n.type === 'video');
-  const before = video.size.height;
+  // The node whose panel section 5 left open — the fixture may hold earlier
+  // video nodes whose panels are closed.
+  const button = document.querySelector('[data-action="video-prompt-expand"]');
+  const nodeEl = button?.closest('[data-node-id]');
+  const video = store.getState().doc.nodes.find((n) => n.id === nodeEl?.getAttribute('data-node-id'));
+  if (!video) return { missing: true };
+  const measure = () => {
+    const node = document.querySelector('[data-node-id="' + video.id + '"]');
+    const area = node?.querySelector('[data-video-prompt]');
+    const stage = node?.querySelector('[data-video-stage]');
+    return {
+      nodeH: store.getState().doc.nodes.find((n) => n.id === video.id).size.height,
+      promptH: area ? Math.round(area.getBoundingClientRect().height) : null,
+      stageH: stage ? Math.round(stage.getBoundingClientRect().height) : null,
+    };
+  };
+
+  const before = measure();
+  document.querySelector('[data-node-id="' + video.id + '"] [data-action="video-prompt-expand"]').click();
+  await new Promise((r) => setTimeout(r, 500));
+  const grown = measure();
 
   document.querySelector('[data-node-id="' + video.id + '"] [data-action="video-prompt-expand"]').click();
   await new Promise((r) => setTimeout(r, 500));
-  const grown = store.getState().doc.nodes.find((n) => n.id === video.id).size.height;
-
-  document.querySelector('[data-node-id="' + video.id + '"] [data-action="video-prompt-expand"]').click();
-  await new Promise((r) => setTimeout(r, 500));
-  const restored = store.getState().doc.nodes.find((n) => n.id === video.id).size.height;
+  const restored = measure();
 
   return { before, grown, restored };
 })()`)
 
 console.log(`  info  ${JSON.stringify(expand)}`)
-assert(expand.grown > expand.before, `expanding grows the node (${expand.before} → ${expand.grown})`)
 assert(
-  expand.restored === expand.before,
-  `collapsing restores the previous height (${expand.restored} vs ${expand.before})`,
+  expand.grown.promptH > expand.before.promptH * 2,
+  `expanding grows the prompt box (${expand.before.promptH} → ${expand.grown.promptH})`,
+)
+assert(
+  expand.grown.nodeH === expand.before.nodeH,
+  `the node keeps its size (${expand.before.nodeH} → ${expand.grown.nodeH})`,
+)
+assert(
+  expand.grown.stageH === expand.before.stageH,
+  `and the preview stage does not move (${expand.before.stageH} → ${expand.grown.stageH})`,
+)
+assert(
+  expand.restored.promptH === expand.before.promptH,
+  'collapsing restores the prompt height',
 )
 
 // ---------------------------------------------------------------------------
-// 7. Audio node is a long rectangle with a waveform surface
+// 7. An empty audio node is the standard card; a loaded one is a waveform strip
 // ---------------------------------------------------------------------------
 
 console.log('\nAudio shape')
@@ -729,14 +908,16 @@ const audio = await evaluate(`(async () => {
   const media = await import('/src/lib/media.ts');
   const imported = await media.importFile(file);
 
-  store.getState().updateNodeData(id, {
+  // Through the store, the same path a dropped file takes: the node only
+  // becomes a strip once it actually holds a track.
+  store.getState().applyMedia(id, {
     assetId: imported.assetId,
     previewUrl: imported.previewUrl,
     fileName: imported.name,
     mime: imported.mime,
     duration: imported.duration,
     waveform: imported.waveform,
-  });
+  }, { label: 'load tone' });
   await new Promise((r) => setTimeout(r, 700));
 
   const body = document.querySelector('[data-node-id="' + id + '"]');
@@ -746,6 +927,7 @@ const audio = await evaluate(`(async () => {
 
   return {
     spec,
+    emptyAspect: emptyRect ? +(emptyRect.width / emptyRect.height).toFixed(2) : null,
     aspect: rect ? +(rect.width / rect.height).toFixed(2) : null,
     emptyWave,
     waveState: wave?.getAttribute('data-wave') ?? null,
@@ -761,10 +943,14 @@ const audio = await evaluate(`(async () => {
 
 console.log(`  info  ${JSON.stringify({ ...audio, spec: audio.spec.size })}`)
 assert(
-  audio.spec.size.width > audio.spec.size.height * 2.5,
-  `the audio node spec is a long rectangle (${audio.spec.size.width}×${audio.spec.size.height})`,
+  audio.spec.size.width === 280 && audio.spec.size.height === 280,
+  `a new audio node is the standard square (${audio.spec.size.width}×${audio.spec.size.height})`,
 )
-assert((audio.aspect ?? 0) > 2.5, `it renders long (aspect ${audio.aspect})`)
+assert(
+  (audio.emptyAspect ?? 99) < 2,
+  `an empty audio node is not a strip (aspect ${audio.emptyAspect})`,
+)
+assert((audio.aspect ?? 0) > 2.5, `loading a track collapses it to a strip (aspect ${audio.aspect})`)
 assert(audio.emptyWave === false, 'an empty audio node shows a drop target, not a fake wave')
 assert(audio.waveState === 'real', `after upload the wave is real, not a placeholder (${audio.waveState})`)
 assert(audio.waveformPoints > 0, `the import produced ${audio.waveformPoints} peak samples`)
@@ -886,10 +1072,10 @@ assert(
 )
 
 // ---------------------------------------------------------------------------
-// 10. Audio node occupies 70% of what it used to
+// 10. Every empty node starts at the same size as an image node
 // ---------------------------------------------------------------------------
 
-console.log('\nAudio size')
+console.log('\nStandard card size')
 const audioSize = await evaluate(`(async () => {
   const spec = window.__scenvo.specs.audio;
   const id = window.__scenvo.canvas.getState().addNode('audio', { x: 100, y: 820 });
@@ -898,19 +1084,29 @@ const audioSize = await evaluate(`(async () => {
   const rect = body?.getBoundingClientRect();
   return {
     spec: spec.size,
+    image: window.__scenvo.specs.image.size,
+    video: window.__scenvo.specs.video.size,
+    text: window.__scenvo.specs.text.size,
     rendered: rect ? [Math.round(rect.width), Math.round(rect.height)] : null,
     overflows: body ? body.scrollHeight > body.clientHeight + 2 : null,
   };
 })()`)
 console.log(`  info  ${JSON.stringify(audioSize)}`)
 assert(
-  audioSize.spec.width === 294 && audioSize.spec.height === 78,
-  `the spec is 294×78, 70% of 420×112 (${audioSize.spec.width}×${audioSize.spec.height})`,
+  audioSize.spec.width === 280 && audioSize.spec.height === 280,
+  `a new audio node is 280×280 (${audioSize.spec.width}×${audioSize.spec.height})`,
 )
+for (const kind of ['image', 'video', 'text']) {
+  assert(
+    audioSize[kind].width === audioSize.spec.width &&
+      audioSize[kind].height === audioSize.spec.height,
+    `a new ${kind} node is the same card (${audioSize[kind].width}×${audioSize[kind].height})`,
+  )
+}
 assert(audioSize.overflows === false, 'its content still fits')
 
 // ---------------------------------------------------------------------------
-// 11. Expanding a video node grows the prompt, not the preview
+// 11. Expanding a video node grows the prompt, not the preview or the node
 // ---------------------------------------------------------------------------
 
 console.log('\nVideo expand')
@@ -922,6 +1118,10 @@ const videoExpand = await evaluate(`(async () => {
     prompt: 'a paper boat drifting down a rain-filled gutter at dusk, '.repeat(8),
   });
   await new Promise((r) => setTimeout(r, 700));
+
+  // The prompt is in the panel under the card now.
+  document.querySelector('[data-node-id="' + id + '"] [data-action="video-details"]')?.click();
+  await new Promise((r) => setTimeout(r, 600));
 
   const measure = () => {
     const node = document.querySelector('[data-node-id="' + id + '"]');
@@ -949,16 +1149,15 @@ const videoExpand = await evaluate(`(async () => {
 console.log(`  info  ${JSON.stringify(videoExpand)}`)
 assert(!videoExpand.missing, 'the prompt has an expand control')
 assert(
-  videoExpand.after.promptH > videoExpand.before.promptH * 2,
-  `expanding grows the prompt box (${videoExpand.before.promptH} → ${videoExpand.after.promptH})`,
+  videoExpand.after.promptH >= 300,
+  `expanding gives the prompt paragraph room (${videoExpand.before.promptH} → ${videoExpand.after.promptH})`,
 )
 /**
- * The bug this guards: the preview stage used to be `flex-1`, so it absorbed the
- * height freed by expanding and the prompt stayed at its 168px cap — the button
- * appeared to enlarge the video.
+ * The bug this guards: the stage used to absorb whatever the prompt freed. The
+ * panel hangs below the card now, so neither the stage nor the node may move.
  */
 assert(
-  videoExpand.after.stageH <= videoExpand.before.stageH,
+  videoExpand.after.stageH === videoExpand.before.stageH,
   `the preview stage does not grow (${videoExpand.before.stageH} → ${videoExpand.after.stageH})`,
 )
 assert(
@@ -1008,6 +1207,15 @@ if (!videoNodeId) {
   console.log('  info  no video node on the canvas; skipped')
 } else {
   const panelOpen = () => `Boolean(document.querySelector('[data-node-id="${videoNodeId}"] [data-video-params-panel]'))`
+
+  // The 调参 button lives in the panel under the card; make sure that is open.
+  await evaluate(`(() => {
+    const node = document.querySelector('[data-node-id="${videoNodeId}"]');
+    if (!node.querySelector('[data-action="video-params"]')) {
+      node.querySelector('[data-action="video-details"]')?.click();
+    }
+  })()`)
+  await sleep(500)
 
   await evaluate(`document.querySelector('[data-node-id="${videoNodeId}"] [data-action="video-params"]').click()`)
   await sleep(500)
@@ -1109,6 +1317,12 @@ const mentionSetup = await evaluate(`(async () => {
   }
   window.__scenvo.ui.getState().flowApi?.fitView({ padding: 0.2, duration: 0 });
   await new Promise((r) => setTimeout(r, 900));
+
+  // Prompt and reference chips hang below the card, so the panel has to be up
+  // before either can be inspected or typed into.
+  document.querySelector('[data-node-id="' + video + '"] [data-action="video-details"]')?.click();
+  await new Promise((r) => setTimeout(r, 500));
+
   return { video, images };
 })()`)
 console.log(`  info  ${mentionSetup.images.length} references wired`)
@@ -1325,10 +1539,10 @@ assert(
 console.log('\nAudio size migration')
 
 /**
- * The node size spec is only read when a node is created, so shrinking the audio
- * node left every existing project with the larger box — which was the entire
- * complaint. Nodes at *exactly* the old default are moved down on open; a node
- * somebody resized by hand keeps the size they chose.
+ * The node size spec is only read when a node is created, so changing the audio
+ * default left every existing project with the wrong box. An empty node at
+ * either old default (420×112 or 294×78) is moved to the standard square on open;
+ * a node somebody resized by hand keeps the size they chose.
  */
 const seededSizes = await evaluate(`(async () => {
   const store = window.__scenvo.canvas;
@@ -1362,8 +1576,8 @@ console.log(`  info  ${JSON.stringify(migrated)}`)
 const legacyNow = migrated.sizes.find((entry) => entry[0] === seededSizes.legacy)
 const handNow = migrated.sizes.find((entry) => entry[0] === seededSizes.hand)
 assert(
-  legacyNow && legacyNow[1] === 294 && legacyNow[2] === 78,
-  `a node at the old default is compacted (${legacyNow?.slice(1)})`,
+  legacyNow && legacyNow[1] === 280 && legacyNow[2] === 280,
+  `an empty node at an old default returns to the standard square (${legacyNow?.slice(1)})`,
 )
 assert(
   handNow && handNow[1] === 500 && handNow[2] === 140,

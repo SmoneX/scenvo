@@ -13,6 +13,7 @@
 import { FileImage, Film, Music, RefreshCw } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 
+import { KIND_COLOR } from '@/components/nodes/NodeShell'
 import { placeAssetAsNode } from '@/lib/attach'
 import { listAssets, type AssetRecord } from '@/lib/db'
 import { formatBytes, formatDuration } from '@/lib/media'
@@ -187,7 +188,8 @@ function AssetThumb({ asset }: { asset: AssetRecord }) {
   }
 
   const Icon = kind === 'video' ? Film : kind === 'audio' ? Music : FileImage
-  const color = kind === 'video' ? '#F2A65A' : kind === 'audio' ? '#A78BFA' : '#5B9DF9'
+  const color =
+    kind === 'video' ? KIND_COLOR.video : kind === 'audio' ? KIND_COLOR.audio : KIND_COLOR.image
 
   return (
     <span

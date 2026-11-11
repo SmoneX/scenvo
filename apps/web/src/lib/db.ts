@@ -175,3 +175,29 @@ export async function estimateUsage(): Promise<{ usage: number; quota: number } 
   const { usage = 0, quota = 0 } = await navigator.storage.estimate()
   return { usage, quota }
 }
+
+/** Whether the browser has promised not to evict this origin's data. */
+export async function isStoragePersisted(): Promise<boolean> {
+  if (!navigator.storage?.persisted) return false
+  try {
+    return await navigator.storage.persisted()
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Asks the browser to keep this origin's storage out of eviction.
+ *
+ * Chrome grants this quietly once the site has engagement; Firefox shows a
+ * prompt. A refusal is not fatal — the status bar says so, because a project
+ * that can be evicted should not look like one that cannot.
+ */
+export async function requestPersistentStorage(): Promise<boolean> {
+  if (!navigator.storage?.persist) return false
+  try {
+    return (await navigator.storage.persisted()) || (await navigator.storage.persist())
+  } catch {
+    return false
+  }
+}

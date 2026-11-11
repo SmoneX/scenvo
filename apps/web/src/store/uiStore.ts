@@ -22,7 +22,6 @@ interface PersistedUi {
   outlineOpen: boolean
   snapEnabled: boolean
   edgesVisible: boolean
-  libraryWidth: number
   inspectorWidth: number
 }
 
@@ -79,7 +78,6 @@ interface UiStore {
   snapEnabled: boolean
   /** Whether connections are drawn. Hiding them clarifies structure. */
   edgesVisible: boolean
-  libraryWidth: number
   inspectorWidth: number
   toasts: Toast[]
   flowApi: FlowApi | null
@@ -94,7 +92,6 @@ interface UiStore {
   setReadOnly: (readOnly: boolean) => void
   toggleSnap: () => void
   toggleEdges: () => void
-  setLibraryWidth: (width: number) => void
   setInspectorWidth: (width: number) => void
   setFlowApi: (api: FlowApi | null) => void
   pushToast: (message: string, kind?: ToastKind) => void
@@ -107,14 +104,13 @@ export const useUiStore = create<UiStore>((set, get) => ({
   locale: persisted.locale ?? detectLocale(),
   theme: persisted.theme ?? 'dark',
   libraryOpen: persisted.libraryOpen ?? true,
-  inspectorOpen: persisted.inspectorOpen ?? true,
+  inspectorOpen: persisted.inspectorOpen ?? false,
   outlineOpen: persisted.outlineOpen ?? false,
   helpOpen: false,
   searchOpen: false,
   readOnly: false,
   snapEnabled: persisted.snapEnabled ?? true,
   edgesVisible: persisted.edgesVisible ?? true,
-  libraryWidth: persisted.libraryWidth ?? 188,
   inspectorWidth: persisted.inspectorWidth ?? 232,
   toasts: [],
   flowApi: null,
@@ -160,11 +156,6 @@ export const useUiStore = create<UiStore>((set, get) => ({
     persist(get())
   },
 
-  setLibraryWidth: (libraryWidth) => {
-    set({ libraryWidth: Math.min(360, Math.max(160, Math.round(libraryWidth))) })
-    persist(get())
-  },
-
   setInspectorWidth: (inspectorWidth) => {
     set({ inspectorWidth: Math.min(420, Math.max(200, Math.round(inspectorWidth))) })
     persist(get())
@@ -192,7 +183,6 @@ function persist(state: UiStore): void {
     outlineOpen: state.outlineOpen,
     snapEnabled: state.snapEnabled,
     edgesVisible: state.edgesVisible,
-    libraryWidth: state.libraryWidth,
     inspectorWidth: state.inspectorWidth,
   })
 }

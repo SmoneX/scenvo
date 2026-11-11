@@ -4,86 +4,213 @@
  *
  * Floating arrange bar.
  *
- * Appears only when two or more nodes are selected — the exact condition under
- * which alignment is meaningful — and sits above the canvas so it never covers
- * the inspector.
+ * Appears only when two or more nodes are selected, carrying what a group of
+ * nodes is usually selected for: a cascading stack, a group, and four layouts.
+ * Per-edge alignment is not repeated here — it reads as a wall of
+ * indistinguishable glyphs at this size, and the canvas menu already offers it.
  */
 
 import {
-  AlignCenterHorizontal,
-  AlignCenterVertical,
-  AlignEndHorizontal,
-  AlignEndVertical,
-  AlignHorizontalSpaceAround,
-  AlignStartHorizontal,
-  AlignStartVertical,
-  AlignVerticalSpaceAround,
+  ArrowDown,
+  ArrowRight,
+  ChevronDown,
+  FolderPlus,
+  Layers,
+  LayoutGrid,
+  MousePointer2,
+  Ungroup,
+  Wand2,
 } from 'lucide-react'
+import { useEffect, useRef, useState, type ComponentType } from 'react'
 
-import { useCanvasStore, type AlignMode } from '@/store/canvasStore'
+import { useCanvasStore, type ArrangeMode } from '@/store/canvasStore'
 import { useI18n } from '@/store/uiStore'
 
-interface Action {
-  mode: AlignMode | 'distributeH' | 'distributeV'
-  labelKey: Parameters<ReturnType<typeof useI18n>['t']>[0]
-  icon: typeof AlignStartVertical
-  needs: number
-}
 
-const ACTIONS: Action[] = [
-  { mode: 'left', labelKey: 'action.alignLeft', icon: AlignStartVertical, needs: 2 },
-  { mode: 'centerX', labelKey: 'action.alignCenterX', icon: AlignCenterVertical, needs: 2 },
-  { mode: 'right', labelKey: 'action.alignRight', icon: AlignEndVertical, needs: 2 },
-  { mode: 'top', labelKey: 'action.alignTop', icon: AlignStartHorizontal, needs: 2 },
-  { mode: 'centerY', labelKey: 'action.alignCenterY', icon: AlignCenterHorizontal, needs: 2 },
-  { mode: 'bottom', labelKey: 'action.alignBottom', icon: AlignEndHorizontal, needs: 2 },
-  { mode: 'distributeH', labelKey: 'action.distributeH', icon: AlignHorizontalSpaceAround, needs: 3 },
-  { mode: 'distributeV', labelKey: 'action.distributeV', icon: AlignVerticalSpaceAround, needs: 3 },
+const LAYOUTS: {
+  mode: ArrangeMode
+  labelKey: Parameters<ReturnType<typeof useI18n>['t']>[0]
+  icon: ComponentType<{ size?: number | string; className?: string }>
+}[] = [
+  { mode: 'grid', labelKey: 'layout.grid', icon: LayoutGrid },
+  { mode: 'smart', labelKey: 'layout.smart', icon: Wand2 },
+  { mode: 'row', labelKey: 'layout.row', icon: ArrowRight },
+  { mode: 'column', labelKey: 'layout.column', icon: ArrowDown },
 ]
+
+type Menu = 'group' | 'layout' | null
 
 export function ArrangeBar() {
   const { t } = useI18n()
+  const doc = useCanvasStore((s) => s.doc)
   const selection = useCanvasStore((s) => s.selection)
-  const alignNodes = useCanvasStore((s) => s.alignNodes)
-  const distributeNodes = useCanvasStore((s) => s.distributeNodes)
+  const arrangeSelection = useCanvasStore((s) => s.arrangeSelection)
+  const groupSelection = useCanvasStore((s) => s.groupSelection)
+  const ungroup = useCanvasStore((s) => s.ungroup)
+
+  const [menu, setMenu] = useState<Menu>(null)
+  const barRef = useRef<HTMLDivElement>(null)
+
+  // A click anywhere else dismisses the open menu. Capture phase, so the menu
+  // closes before the click reaches a node and selects it.
+  useEffect(() => {
+    if (!menu) return
+    const onDown = (event: PointerEvent) => {
+      if (!barRef.current?.contains(event.target as Node)) setMenu(null)
+    }
+    window.addEventListener('pointerdown', onDown, true)
+    return () => window.removeEventListener('pointerdown', onDown, true)
+  }, [menu])
 
   if (selection.length < 2) return null
 
+  const selectedGroups = selection.filter(
+    (id) => doc.nodes.find((node) => node.id === id)?.type === 'group',
+  )
+
+  const arrange = (mode: ArrangeMode) => {
+    arrangeSelection(selection, mode)
+    setMenu(null)
+  }
+
   return (
     <div
-      className="pointer-events-auto absolute left-1/2 top-3 z-20 flex -translate-x-1/2 items-center
-        gap-0.5 rounded-lg border border-line bg-surface-1/95 px-1 py-1 shadow-panel backdrop-blur"
+      ref={barRef}
+      className="pointer-events-auto absolute left-1/2 top-[62px] z-20 flex -translate-x-1/2
+        items-center gap-0.5 rounded-xl border border-line bg-surface-1/95 px-1.5 py-1
+        shadow-panel backdrop-blur-md"
       role="toolbar"
-      aria-label={t('toolbar.align')}
+      aria-label={t('toolbar.arrange')}
     >
-      {ACTIONS.map(({ mode, labelKey, icon: Icon, needs }, index) => {
-        const disabled = selection.length < needs
-        const isDistribute = mode === 'distributeH' || mode === 'distributeV'
+      <span
+        data-arrange-count
+        className="flex h-6 items-center gap-1 rounded-md bg-surface-2 px-1.5 text-[10.5px]
+          font-medium tabular-nums text-ink-2"
+      >
+        <MousePointer2 size={11} />
+        {t('toolbar.selected', { count: selection.length })}
+      </span>
 
-        return (
-          <div key={mode} className="flex items-center">
-            {index === 6 ? <span className="mx-1 h-4 w-px bg-line" aria-hidden /> : null}
-            <button
-              type="button"
-              className="flex h-6 w-6 items-center justify-center rounded text-ink-2
-                transition-colors hover:bg-surface-2 hover:text-ink-1 disabled:opacity-30
-                disabled:hover:bg-transparent"
-              disabled={disabled}
-              title={disabled ? t('toolbar.requiresMulti') : t(labelKey)}
-              aria-label={t(labelKey)}
+      <BarDivider />
+
+      <button
+        type="button"
+        data-action="arrange-stack"
+        className={TOOL}
+        title={t('toolbar.stack')}
+        onClick={() => arrange('stack')}
+      >
+        <Layers size={13} />
+        {t('toolbar.stack')}
+      </button>
+
+      <div className="relative">
+        <button
+          type="button"
+          data-action="arrange-group"
+          aria-expanded={menu === 'group'}
+          className={`${TOOL} ${menu === 'group' ? 'bg-surface-2 text-ink-1' : ''}`}
+          onClick={() => setMenu(menu === 'group' ? null : 'group')}
+          title={t('toolbar.group')}
+        >
+          <FolderPlus size={13} />
+          {t('toolbar.group')}
+          <ChevronDown size={11} className="opacity-60" />
+        </button>
+
+        {menu === 'group' ? (
+          <div
+            className="absolute left-0 top-full z-30 mt-1 w-36 overflow-hidden rounded-lg border
+              border-line bg-surface-1 py-1 shadow-panel"
+            role="menu"
+          >
+            <MenuItem
+              icon={FolderPlus}
+              label={t('action.group')}
               onClick={() => {
-                if (isDistribute) {
-                  distributeNodes(selection, mode === 'distributeH' ? 'horizontal' : 'vertical')
-                } else {
-                  alignNodes(selection, mode)
-                }
+                setMenu(null)
+                groupSelection()
               }}
-            >
-              <Icon size={13} />
-            </button>
+            />
+            <MenuItem
+              icon={Ungroup}
+              label={t('action.ungroup')}
+              disabled={selectedGroups.length === 0}
+              onClick={() => {
+                setMenu(null)
+                for (const id of selectedGroups) ungroup(id)
+              }}
+            />
           </div>
-        )
-      })}
+        ) : null}
+      </div>
+
+      <div className="relative">
+        <button
+          type="button"
+          data-action="arrange-layout"
+          aria-expanded={menu === 'layout'}
+          className={`${TOOL} ${menu === 'layout' ? 'bg-surface-2 text-ink-1' : ''}`}
+          onClick={() => setMenu(menu === 'layout' ? null : 'layout')}
+          title={t('toolbar.layout')}
+        >
+          <LayoutGrid size={13} />
+          {t('toolbar.layout')}
+          <ChevronDown size={11} className="opacity-60" />
+        </button>
+
+        {menu === 'layout' ? (
+          <div
+            className="absolute left-0 top-full z-30 mt-1 w-36 overflow-hidden rounded-lg border
+              border-line bg-surface-1 py-1 shadow-panel"
+            role="menu"
+          >
+            {LAYOUTS.map(({ mode, labelKey, icon: Icon }) => (
+              <MenuItem
+                key={mode}
+                icon={Icon}
+                label={t(labelKey)}
+                onClick={() => arrange(mode)}
+              />
+            ))}
+          </div>
+        ) : null}
+      </div>
     </div>
+  )
+}
+
+const TOOL =
+  'flex h-6 items-center gap-1 rounded-md px-1.5 text-[10.5px] text-ink-2 transition-colors ' +
+  'hover:bg-surface-2 hover:text-ink-1'
+
+function BarDivider() {
+  return <span aria-hidden className="mx-0.5 h-4 w-px bg-line" />
+}
+
+function MenuItem({
+  icon: Icon,
+  label,
+  disabled = false,
+  onClick,
+}: {
+  icon: ComponentType<{ size?: number | string; className?: string }>
+  label: string
+  disabled?: boolean
+  onClick: () => void
+}) {
+  return (
+    <button
+      type="button"
+      role="menuitem"
+      disabled={disabled}
+      className="flex w-full items-center gap-1.5 px-2.5 py-1.5 text-left text-[10.5px]
+        text-ink-2 transition-colors hover:bg-surface-2 hover:text-ink-1
+        disabled:opacity-30 disabled:hover:bg-transparent"
+      onClick={onClick}
+    >
+      <Icon size={12} className="shrink-0" />
+      {label}
+    </button>
   )
 }

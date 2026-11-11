@@ -46,6 +46,58 @@ const mediaFields = {
 
 const noteField = { note: z.string().optional() }
 
+/**
+ * Job and per-workflow parameter schemas.
+ *
+ * Declared before the node data schemas because `imageDataSchema` and its
+ * siblings reference them, and these are `const` bindings rather than hoisted
+ * function declarations.
+ */
+const generationJobSchema = z.object({
+  status: z.enum(['queued', 'running', 'done', 'failed']),
+  requestedAt: z.number().finite(),
+  promptId: z.string().optional(),
+  progress: z.number().finite().min(0).max(1).optional(),
+  currentNode: z.string().optional(),
+  message: z.string().optional(),
+})
+
+const imageParamsSchema = z.object({
+  mode: z.enum(['edit', 'outpaint', 'remove', 'inpaint']).optional(),
+  // 0 is TextEncodeQwenImage21's "keep the source size" sentinel.
+  resolution: z.number().int().min(0).max(4096).optional(),
+  seed: z.number().int().nonnegative().nullable().optional(),
+  pad: z
+    .object({
+      left: z.number().finite().min(0).max(200),
+      top: z.number().finite().min(0).max(200),
+      right: z.number().finite().min(0).max(200),
+      bottom: z.number().finite().min(0).max(200),
+    })
+    .optional(),
+})
+
+const audioParamsSchema = z.object({
+  language: z.enum(['zh', 'en', 'ja', 'es', 'ar']).optional(),
+  durationFactor: z.number().finite().positive().optional(),
+  emotion: z
+    .enum([
+      'auto',
+      'happy',
+      'angry',
+      'sad',
+      'afraid',
+      'disgusted',
+      'melancholic',
+      'surprised',
+      'calm',
+    ])
+    .optional(),
+  emotionStrength: z.number().finite().min(0).max(1).optional(),
+  seed: z.number().int().nonnegative().nullable().optional(),
+})
+
+
 const textDataSchema = z.object({ text: z.string(), ...noteField })
 
 const imageDataSchema = z.object({
@@ -67,6 +119,10 @@ const imageDataSchema = z.object({
       height: z.number().finite().positive().max(1),
     })
     .optional(),
+  params: imageParamsSchema.optional(),
+  maskAssetId: z.string().optional(),
+  maskPreviewUrl: z.string().optional(),
+  job: generationJobSchema.optional(),
 })
 
 const ASPECT_RATIOS = [
@@ -96,15 +152,6 @@ const generationParamsSchema = z.object({
   seed: z.number().int().nonnegative().nullable().optional(),
 })
 
-const generationJobSchema = z.object({
-  status: z.enum(['queued', 'running', 'done', 'failed']),
-  requestedAt: z.number().finite(),
-  promptId: z.string().optional(),
-  progress: z.number().finite().min(0).max(1).optional(),
-  currentNode: z.string().optional(),
-  message: z.string().optional(),
-})
-
 const videoDataSchema = z.object({
   ...mediaFields,
   ...noteField,
@@ -120,6 +167,8 @@ const audioDataSchema = z.object({
   ...noteField,
   prompt: z.string().optional(),
   volume: z.number().finite().min(0).max(1).optional(),
+  params: audioParamsSchema.optional(),
+  job: generationJobSchema.optional(),
 })
 
 const scriptDataSchema = z.object({

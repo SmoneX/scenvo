@@ -15,33 +15,43 @@
 
 :root,
 .dark {
-  --surface-0: 22 24 29;
-  --surface-1: 28 31 38;
-  --surface-2: 35 39 47;
-  --surface-3: 46 51 61;
-  --line: 44 48 57;
-  --line-strong: 66 72 85;
-  --ink-1: 232 234 237;
-  --ink-2: 154 161 172;
-  --ink-3: 108 115 127;
-  --accent: 91 157 249;
-  --accent-soft: 34 47 70;
-  --canvas-dot: 58 63 74;
+  --surface-0: 9 9 10;
+  --surface-1: 17 17 19;
+  --surface-2: 25 25 28;
+  --surface-3: 36 36 39;
+  --line: 38 38 42;
+  --line-strong: 64 64 70;
+  --ink-1: 236 236 239;
+  --ink-2: 160 161 166;
+  --ink-3: 113 114 120;
+  --accent: 236 236 239;
+  --accent-soft: 42 42 46;
+  --canvas-dot: 44 44 48;
+}
+
+/* Expanded node panels carry the values a render depends on — mode, prompt,
+   ratio, seed, counts. On the black chrome those read at full white instead of
+   the muted canvas grey, while hint copy (which uses `ink-3`) keeps its
+   quieter tone. Scoped to dark, because the light theme still needs dark text. */
+.dark [data-media-panel],
+.dark [data-video-params-panel] {
+  --ink-1: 255 255 255;
+  --ink-2: 255 255 255;
 }
 
 :root:not(.dark) {
-  --surface-0: 244 246 249;
+  --surface-0: 245 245 246;
   --surface-1: 255 255 255;
-  --surface-2: 240 242 246;
-  --surface-3: 228 232 238;
-  --line: 218 223 230;
-  --line-strong: 198 205 214;
-  --ink-1: 24 27 33;
-  --ink-2: 92 99 110;
-  --ink-3: 138 145 156;
-  --accent: 38 108 218;
-  --accent-soft: 226 236 252;
-  --canvas-dot: 198 205 214;
+  --surface-2: 240 240 241;
+  --surface-3: 228 228 230;
+  --line: 220 220 223;
+  --line-strong: 198 198 203;
+  --ink-1: 22 22 24;
+  --ink-2: 92 92 98;
+  --ink-3: 138 138 144;
+  --accent: 24 24 26;
+  --accent-soft: 228 228 230;
+  --canvas-dot: 200 200 204;
 }
 
 @layer base {
@@ -126,7 +136,7 @@
   }
 
   .btn-primary {
-    @apply bg-accent text-white hover:bg-accent/90 hover:text-white;
+    @apply bg-accent text-surface-0 hover:bg-accent/90 hover:text-surface-0;
   }
 
   .field {
@@ -211,13 +221,25 @@
   /* Undo React Flow's centring transform. Only `scale` is applied here, which
      keeps the ring centred on the same line at every size. */
   transform: none;
+  /* Proximity pull: the canvas writes these two variables as the pointer nears
+     the port, so the ring leans a couple of pixels toward it. Kept separate
+     from `transform` so the hover scale and the pull never fight. */
+  translate: var(--pull-x, 0px) var(--pull-y, 0px);
   opacity: 0.8;
   cursor: crosshair;
   z-index: 4;
   transition:
     transform 160ms cubic-bezier(0.2, 0.8, 0.25, 1),
+    translate 120ms ease-out,
     opacity 160ms ease,
+    filter 160ms ease,
     box-shadow 180ms ease;
+}
+
+/* Resize handles sit on the same edges as the node's frame-click strips; they
+   must win the hit test or a border press would swallow the resize gesture. */
+.react-flow__resize-control {
+  z-index: 5;
 }
 
 /* The halo. A border-only ring, so it never tints the plus. */
@@ -270,6 +292,21 @@
 .react-flow__handle:hover::before,
 .react-flow__node:hover .react-flow__handle:hover::before {
   animation: scenvo-port-ping 1s ease-out infinite;
+}
+
+/* Approaching a port does most of what hover does, a little quieter: the ring
+   wakes up, takes on the accent glow and follows the pointer by a few pixels
+   before it is actually under it. This is what makes a port feel like a target
+   you can track rather than a dot you have to land on exactly. */
+.react-flow__handle.is-near {
+  opacity: 1;
+  transform: scale(1.14);
+  filter: drop-shadow(0 0 4px var(--port-fill));
+}
+
+.react-flow__handle.is-near::before {
+  opacity: 0.45;
+  transform: scale(1);
 }
 
 @keyframes scenvo-port-ping {

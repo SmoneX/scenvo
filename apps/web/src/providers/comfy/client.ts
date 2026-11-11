@@ -61,6 +61,79 @@ export interface ComfyHistoryEntry {
   elapsedMs?: number
 }
 
+type ComfyHistoryPayload = Record<
+  string,
+  {
+    status?: {
+      completed?: boolean
+      status_str?: string
+      messages?: [string, Record<string, unknown>][]
+    }
+    outputs?: Record<string, Record<string, unknown>>
+  }
+>
+
+function parseHistoryEntry(
+  promptId: string,
+  entry: ComfyHistoryPayload[string],
+): ComfyHistoryEntry {
+  const files: ComfyOutputFile[] = []
+  for (const output of Object.values(entry.outputs ?? {})) {
+    for (const key of ['gifs', 'videos', 'images'] as const) {
+      const list = output[key]
+      if (!Array.isArray(list)) continue
+      for (const item of list as Record<string, unknown>[]) {
+        const filename = String(item.filename ?? '')
+        if (!filename) continue
+        const format = item.format ? String(item.format) : undefined
+        const isVideo =
+          key !== 'images' || /\.(mp4|webm|mov|mkv)$/i.test(filename) || Boolean(format)
+        files.push({
+          filename,
+          subfolder: String(item.subfolder ?? ''),
+          type: String(item.type ?? 'output'),
+          kind: isVideo ? 'video' : 'image',
+          format,
+          frameRate: typeof item.frame_rate === 'number' ? item.frame_rate : undefined,
+        })
+      }
+    }
+    for (const key of ['audio'] as const) {
+      const list = output[key]
+      if (!Array.isArray(list)) continue
+      for (const item of list as Record<string, unknown>[]) {
+        const filename = String(item.filename ?? '')
+        if (!filename) continue
+        files.push({
+          filename,
+          subfolder: String(item.subfolder ?? ''),
+          type: String(item.type ?? 'output'),
+          kind: 'audio',
+        })
+      }
+    }
+  }
+
+  const status = entry.status
+  const outcome =
+    status?.status_str === 'error'
+      ? 'error'
+      : status?.completed
+        ? 'completed'
+        : 'unknown'
+
+  let error: string | undefined
+  if (outcome === 'error') {
+    const failed = status?.messages?.find(([kind]) => kind === 'execution_error')
+    const detail = failed?.[1] as { exception_message?: string; node_type?: string } | undefined
+    error = detail?.node_type
+      ? `${detail.node_type}: ${detail.exception_message ?? 'execution failed'}`
+      : (detail?.exception_message ?? 'execution failed')
+  }
+
+  return { promptId, outcome, files, error }
+}
+
 export interface ComfyProgress {
   promptId: string
   nodeId: string
@@ -278,78 +351,23 @@ export class ComfyClient {
   }
 
   async history(promptId: string): Promise<ComfyHistoryEntry | null> {
-    const raw = await this.request<
-      Record<
-        string,
-        {
-          status?: {
-            completed?: boolean
-            status_str?: string
-            messages?: [string, Record<string, unknown>][]
-          }
-          outputs?: Record<string, Record<string, unknown>>
-        }
-      >
-    >(`/history/${promptId}`)
-
+    const raw = await this.request<ComfyHistoryPayload>(`/history/${promptId}`)
     const entry = raw[promptId]
-    if (!entry) return null
+    return entry ? parseHistoryEntry(promptId, entry) : null
+  }
 
-    const files: ComfyOutputFile[] = []
-    for (const output of Object.values(entry.outputs ?? {})) {
-      for (const key of ['gifs', 'videos', 'images'] as const) {
-        const list = output[key]
-        if (!Array.isArray(list)) continue
-        for (const item of list as Record<string, unknown>[]) {
-          const filename = String(item.filename ?? '')
-          if (!filename) continue
-          const format = item.format ? String(item.format) : undefined
-          const isVideo =
-            key !== 'images' || /\.(mp4|webm|mov|mkv)$/i.test(filename) || Boolean(format)
-          files.push({
-            filename,
-            subfolder: String(item.subfolder ?? ''),
-            type: String(item.type ?? 'output'),
-            kind: isVideo ? 'video' : 'image',
-            format,
-            frameRate: typeof item.frame_rate === 'number' ? item.frame_rate : undefined,
-          })
-        }
-      }
-      for (const key of ['audio'] as const) {
-        const list = output[key]
-        if (!Array.isArray(list)) continue
-        for (const item of list as Record<string, unknown>[]) {
-          const filename = String(item.filename ?? '')
-          if (!filename) continue
-          files.push({
-            filename,
-            subfolder: String(item.subfolder ?? ''),
-            type: String(item.type ?? 'output'),
-            kind: 'audio',
-          })
-        }
-      }
-    }
-
-    const status = entry.status
-    const outcome =
-      status?.status_str === 'error'
-        ? 'error'
-        : status?.completed
-          ? 'completed'
-          : 'unknown'
-
-    let error: string | undefined
-    if (outcome === 'error') {
-      const failed = status?.messages?.find(([kind]) => kind === 'execution_error')
-      const detail = failed?.[1] as { exception_message?: string; node_type?: string } | undefined
-      error = detail?.node_type
-        ? `${detail.node_type}: ${detail.exception_message ?? 'execution failed'}`
-        : (detail?.exception_message ?? 'execution failed')
-    }
-
-    return { promptId, outcome, files, error }
+  /**
+   * Recent history entries, newest first.
+   *
+   * Used to show work this tab did not submit: another browser, or a prompt
+   * queued before a crash. ComfyUI returns the newest `maxItems` prompts in
+   * execution order, so the list is reversed for display.
+   */
+  async historyList(maxItems = 12): Promise<ComfyHistoryEntry[]> {
+    const raw = await this.request<ComfyHistoryPayload>(`/history?max_items=${maxItems}`)
+    return Object.entries(raw)
+      .map(([promptId, entry]) => parseHistoryEntry(promptId, entry))
+      .reverse()
   }
 
   /** Downloads an output file as a Blob. */

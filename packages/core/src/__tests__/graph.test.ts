@@ -44,12 +44,12 @@ describe('validateConnection', () => {
   })
 
   /**
-   * Media nodes take a single `any`-kinded reference port, so a mismatch has to
-   * be tested on a node that still declares a typed input — the audio node's
-   * prompt port takes text, not sound.
+   * Most nodes now take a single `any`-kinded input, so a mismatch has to be
+   * tested on a node that still declares a typed input — the script node's
+   * prompt takes text, not pictures.
    */
   it('rejects an image feeding a text-only input', () => {
-    const nodes = [imageNode('a'), createNode('audio')]
+    const nodes = [imageNode('a'), createNode('script')]
     const target = nodes[1]
     if (!target) throw new Error('fixture missing')
     const result = validateConnection(nodes, [], 'a', target.id, 'out', 'prompt')
@@ -61,6 +61,25 @@ describe('validateConnection', () => {
     // Documents written before the ports were collapsed still say `prompt`.
     const nodes = [textNode('a'), imageNode('b')]
     expect(validateConnection(nodes, [], 'a', 'b', 'out', 'prompt').ok).toBe(true)
+  })
+
+  it('lands a text line and a voice on the audio node\'s single input', () => {
+    const text = textNode('a')
+    const voice = createNode('audio')
+    const speech = createNode('audio')
+    if (!voice || !speech) throw new Error('fixture missing')
+    voice.id = 'voice'
+    const nodes = [text, voice, speech]
+
+    expect(validateConnection(nodes, [], 'a', speech.id, 'out').ok).toBe(true)
+    expect(validateConnection(nodes, [], 'voice', speech.id, 'out').ok).toBe(true)
+  })
+
+  it('resolves the audio prompt handle the two-port layout wrote', () => {
+    const nodes = [textNode('a'), createNode('audio')]
+    const target = nodes[1]
+    if (!target) throw new Error('fixture missing')
+    expect(validateConnection(nodes, [], 'a', target.id, 'out', 'prompt').ok).toBe(true)
   })
 
   it('rejects self-connection', () => {

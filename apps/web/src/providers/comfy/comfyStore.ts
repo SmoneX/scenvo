@@ -15,7 +15,7 @@ import type { ComfyQueueItem, ComfyStats } from './client'
 
 export interface ComfyTask {
   promptId: string
-  /** Node that asked for it, so the panel can jump to it. */
+  /** Node that asked for it, so the panel can jump to it. Empty for external. */
   nodeId: string
   nodeTitle: string
   /** 0..1 across the current node. */
@@ -25,6 +25,11 @@ export interface ComfyTask {
   queuedAt: number
   status: 'queued' | 'running' | 'done' | 'failed'
   message?: string
+  /**
+   * True for a prompt on the ComfyUI queue that no node in the open document
+   * claims — another browser, or a run whose project is not open here.
+   */
+  external?: boolean
 }
 
 interface ComfyStore {
@@ -40,6 +45,8 @@ interface ComfyStore {
   running: ComfyQueueItem[]
   pending: ComfyQueueItem[]
   tasks: ComfyTask[]
+  /** Prompts on the server that the open document does not own. */
+  external: ComfyTask[]
 
   setUrl: (url: string) => void
   setProbing: (probing: boolean) => void
@@ -48,6 +55,10 @@ interface ComfyStore {
 
   addTask: (task: ComfyTask) => void
   patchTask: (promptId: string, patch: Partial<ComfyTask>) => void
+  setExternal: (tasks: ComfyTask[]) => void
+  patchExternal: (promptId: string, patch: Partial<ComfyTask>) => void
+  /** Merges tasks from another tab, never moving a finished task backwards. */
+  mergeTasks: (incoming: ComfyTask[]) => void
   removeTask: (promptId: string) => void
   clearFinished: () => void
 }
@@ -74,6 +85,7 @@ export const useComfyStore = create<ComfyStore>((set, get) => ({
   running: [],
   pending: [],
   tasks: [],
+  external: [],
 
   setUrl: (url) => {
     const trimmed = url.trim().replace(/\/+$/, '') || DEFAULT_COMFY_URL
@@ -104,6 +116,42 @@ export const useComfyStore = create<ComfyStore>((set, get) => ({
         task.promptId === promptId ? { ...task, ...patch } : task,
       ),
     }),
+
+  setExternal: (external) => set({ external }),
+
+  patchExternal: (promptId, patch) =>
+    set({
+      external: get().external.map((task) =>
+        task.promptId === promptId ? { ...task, ...patch } : task,
+      ),
+    }),
+
+  mergeTasks: (incoming) => {
+    const byId = new Map(get().tasks.map((task) => [task.promptId, task]))
+    let changed = false
+    for (const task of incoming) {
+      const existing = byId.get(task.promptId)
+      if (existing && (existing.status === 'done' || existing.status === 'failed')) continue
+      const next = { ...existing, ...task, external: false }
+      if (
+        !existing ||
+        existing.status !== next.status ||
+        existing.progress !== next.progress ||
+        existing.currentNode !== next.currentNode ||
+        existing.message !== next.message ||
+        existing.nodeId !== next.nodeId
+      ) {
+        changed = true
+      }
+      byId.set(task.promptId, next)
+    }
+    if (!changed) return
+
+    const tasks = [...byId.values()]
+      .sort((a, b) => b.queuedAt - a.queuedAt)
+      .slice(0, 40)
+    set({ tasks })
+  },
 
   removeTask: (promptId) => set({ tasks: get().tasks.filter((task) => task.promptId !== promptId) }),
 

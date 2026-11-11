@@ -31,22 +31,24 @@ export default {
           DEFAULT: 'rgb(var(--accent) / <alpha-value>)',
           soft: 'rgb(var(--accent-soft) / <alpha-value>)',
         },
-        // One colour per node kind, used on headers, ports and edges.
+        // Node kinds are neutral by design: the canvas stays monochrome and the
+        // icon and label carry the type. `success` is reserved for status.
         kind: {
-          text: '#8B96A8',
-          image: '#5B9DF9',
-          video: '#F2A65A',
-          audio: '#A78BFA',
-          script: '#4ECBB0',
-          group: '#7C8598',
+          text: '#9A9CA2',
+          image: '#C2C4C9',
+          video: '#ABADB3',
+          audio: '#94969C',
+          script: '#B6B8BE',
+          group: '#707278',
           danger: '#EF6B6B',
         },
+        success: '#4ECBB0',
       },
       fontSize: {
         '2xs': ['11px', '14px'],
       },
       borderRadius: {
-        node: '10px',
+        node: '12px',
       },
       boxShadow: {
         node: '0 1px 2px rgb(0 0 0 / 0.24), 0 8px 24px -12px rgb(0 0 0 / 0.5)',

@@ -30,11 +30,18 @@ import {
   fitImageNodeSizeForCrop,
   kindsCompatible,
   nextNodeName,
+  normalizeAudioParams,
+  normalizeImageParams,
   normalizeParams,
   pruneEdges,
+  resolvePortId,
   validateConnection,
+  type AudioGenerationParams,
+  type AudioNodeData,
   type CropRect,
   type GenerationJob,
+  type ImageEditParams,
+  type ImageNodeData,
   type VideoGenerationParams,
   type NodeType,
   type Point,
@@ -57,6 +64,15 @@ export interface CommitOptions {
 
 /** Alignment targets for the arrange tools. */
 export type AlignMode = 'left' | 'centerX' | 'right' | 'top' | 'centerY' | 'bottom'
+
+/**
+ * Ways to lay out a multi-node selection.
+ *
+ * `smart` runs the layered graph layout over just the selected nodes, so a
+ * branch stays readable while the rest of the canvas is left alone. The others
+ * are geometric: a row, a column, a near-square grid, or a cascading stack.
+ */
+export type ArrangeMode = 'stack' | 'grid' | 'smart' | 'row' | 'column'
 
 interface CanvasStore {
   doc: ScenvoDocument
@@ -89,8 +105,20 @@ interface CanvasStore {
     type: NodeType,
     position: Point,
     data: Record<string, unknown>,
-    /** Which output the link leaves from; defaults to the node's primary one. */
-    options?: { sourceHandle?: string },
+    options?: {
+      /** Which output the link uses; defaults to the node's primary one. */
+      sourceHandle?: string
+      /** Which input the link lands on; defaults to the first compatible one. */
+      targetHandle?: string
+      /**
+       * Which way the edge points. `after` makes the new node the consumer of
+       * `sourceId` (a retouch result); `before` feeds `sourceId` (a reference
+       * clip picked from inside a node's panel).
+       */
+      direction?: 'after' | 'before'
+      /** Whether the new node becomes the selection. On by default. */
+      select?: boolean
+    },
   ) => string | null
   updateNodeData: (
     id: string,
@@ -121,6 +149,10 @@ interface CanvasStore {
   moveNodes: (updates: { id: string; position: Point }[], options?: CommitOptions) => void
   /** Changes one or more generation settings, clamped to the chosen model. */
   updateVideoParams: (id: string, patch: Partial<VideoGenerationParams>) => void
+  /** Changes the image-edit settings (resolution, seed). */
+  updateImageParams: (id: string, patch: Partial<ImageEditParams>) => void
+  /** Changes the voice-synthesis settings (language, pacing, seed). */
+  updateAudioParams: (id: string, patch: Partial<AudioGenerationParams>) => void
   /**
    * Queues a video generation request. The prompt is taken from the node, or
    * from a connected text node when the node's own field is empty.
@@ -137,7 +169,18 @@ interface CanvasStore {
    * fill history with hundreds of entries nobody asked for. The document still
    * changes, so autosave picks it up — it is just not an undoable action.
    */
-  patchVideoJob: (id: string, patch: Partial<GenerationJob>) => void
+  patchJob: (
+    id: string,
+    patch: Partial<GenerationJob>,
+    options?: {
+      /**
+       * Reflects a job change that another tab already owns. The document is
+       * updated for display but not marked dirty, so this tab does not race the
+       * owner to autosave the same progress.
+       */
+      quiet?: boolean
+    },
+  ) => void
   setRunningNode: (id: string | null) => void
   resizeNode: (id: string, size: Size, options?: CommitOptions) => void
   setNodeTitle: (id: string, title: string) => void
@@ -208,6 +251,8 @@ interface CanvasStore {
   nudgeNodes: (ids: string[], dx: number, dy: number) => void
   /** Re-runs the layered layout over the whole document. Undoable. */
   tidyLayout: () => number
+  /** Lays out only the selected nodes, leaving everything else where it is. */
+  arrangeSelection: (ids: string[], mode: ArrangeMode) => number
 
   // --- history ------------------------------------------------------------
   undo: () => void
@@ -327,6 +372,25 @@ function videoDraft(
   return node as unknown as { data: Draft<VideoNodeData> }
 }
 
+/** Same narrowing as `videoDraft`, for the other two media kinds. */
+function imageDraft(
+  draft: Draft<ScenvoDocument>,
+  nodeId: string,
+): { data: Draft<ImageNodeData> } | null {
+  const node = draft.nodes.find((n) => n.id === nodeId)
+  if (!node || node.type !== 'image') return null
+  return node as unknown as { data: Draft<ImageNodeData> }
+}
+
+function audioDraft(
+  draft: Draft<ScenvoDocument>,
+  nodeId: string,
+): { data: Draft<AudioNodeData> } | null {
+  const node = draft.nodes.find((n) => n.id === nodeId)
+  if (!node || node.type !== 'audio') return null
+  return node as unknown as { data: Draft<AudioNodeData> }
+}
+
 /**
  * Narrows a draft node to its script data.
  *
@@ -341,6 +405,35 @@ function scriptDraft(
   const node = draft.nodes.find((n) => n.id === nodeId)
   if (!node || node.type !== 'script') return null
   return node as unknown as { data: Draft<ScriptNodeData> }
+}
+
+/**
+ * Rewrites edge handles onto the ports that exist today.
+ *
+ * Documents are restored straight from IndexedDB or an imported file, so a port
+ * that was collapsed since the project was saved would leave its edge attached
+ * to a handle that no longer renders. Resolving the stored id through the
+ * current port table keeps those connections visible.
+ */
+function reconcileEdgeHandles(doc: ScenvoDocument): ScenvoDocument {
+  const byId = new Map(doc.nodes.map((node) => [node.id, node]))
+  let changed = false
+
+  const edges = doc.edges.map((edge) => {
+    const source = byId.get(edge.source)
+    const target = byId.get(edge.target)
+    if (!source || !target) return edge
+
+    const sourceHandle = resolvePortId(source.type, 'out', edge.sourceHandle)
+    const targetHandle = resolvePortId(target.type, 'in', edge.targetHandle)
+    if (!sourceHandle || !targetHandle) return edge
+    if (sourceHandle === edge.sourceHandle && targetHandle === edge.targetHandle) return edge
+
+    changed = true
+    return { ...edge, sourceHandle, targetHandle }
+  })
+
+  return changed ? { ...doc, edges } : doc
 }
 
 export const useCanvasStore = create<CanvasStore>((set, get) => {
@@ -394,7 +487,7 @@ export const useCanvasStore = create<CanvasStore>((set, get) => {
     loadDocument: (doc, projectId) => {
       history.clear()
       set({
-        doc,
+        doc: reconcileEdgeHandles(doc),
         selection: [],
         dirty: false,
         activeProjectId: projectId,
@@ -449,24 +542,42 @@ export const useCanvasStore = create<CanvasStore>((set, get) => {
       if (!source) return null
 
       const sourceSpec = NODE_SPECS[source.type]
-      // Honour the port the user actually dragged from; a script node has two
-      // outputs and wiring the wrong one would produce a graph that reads
-      // differently from the gesture.
-      const requested = options?.sourceHandle
-      const outPort =
-        (requested && sourceSpec.outputs.find((port) => port.id === requested)) ||
-        sourceSpec.outputs[0]
       const targetSpec = NODE_SPECS[type]
-
-      // Pick the first input that can legally receive this kind. Falling back
-      // to the primary port would quietly wire a video into a text input.
-      const inPort = outPort
-        ? targetSpec.inputs.find((port) => kindsCompatible(outPort.kind, port.kind))
-        : undefined
-
       const title = nextNodeName(doc.nodes, type, useUiStore.getState().locale)
       const node = createNode(type, { position, title, data })
-      const edge = outPort && inPort ? createEdge(sourceId, node.id, outPort.id, inPort.id) : null
+
+      let edge: ScenvoEdge | null = null
+      if (options?.direction === 'before') {
+        // The new node is the producer: its output feeds one of the source's
+        // inputs.
+        const outPort =
+          (options.sourceHandle &&
+            targetSpec.outputs.find((port) => port.id === options.sourceHandle)) ||
+          targetSpec.outputs[0]
+        const inPort =
+          (options?.targetHandle &&
+            sourceSpec.inputs.find((port) => port.id === options.targetHandle)) ||
+          sourceSpec.inputs.find((port) => outPort && kindsCompatible(outPort.kind, port.kind))
+        edge = outPort && inPort ? createEdge(node.id, sourceId, outPort.id, inPort.id) : null
+      } else {
+        // Honour the port the user actually dragged from; a script node has two
+        // outputs and wiring the wrong one would produce a graph that reads
+        // differently from the gesture.
+        const requested = options?.sourceHandle
+        const outPort =
+          (requested && sourceSpec.outputs.find((port) => port.id === requested)) ||
+          sourceSpec.outputs[0]
+
+        // Pick the first input that can legally receive this kind. Falling back
+        // to the primary port would quietly wire a video into a text input.
+        const inPort = outPort
+          ? (options?.targetHandle &&
+              targetSpec.inputs.find((port) => port.id === options.targetHandle)) ||
+            targetSpec.inputs.find((port) => kindsCompatible(outPort.kind, port.kind))
+          : undefined
+
+        edge = outPort && inPort ? createEdge(sourceId, node.id, outPort.id, inPort.id) : null
+      }
 
       // A node created already holding a picture — the crop output does this —
       // should arrive at the picture's shape instead of the default frame.
@@ -481,12 +592,11 @@ export const useCanvasStore = create<CanvasStore>((set, get) => {
         if (edge) draft.edges.push(edge as never)
       })
 
-      set({ selection: [node.id] })
+      if (options?.select !== false) set({ selection: [node.id] })
       return node.id
     },
 
-    updateNodeData: (id, patch, options) => {
-      commit(
+    updateNodeData: (id, patch, options) => {      commit(
         options?.label ?? 'Update node',
         (draft) => {
           const node = draft.nodes.find((n) => n.id === id)
@@ -518,6 +628,18 @@ export const useCanvasStore = create<CanvasStore>((set, get) => {
           const node = draft.nodes.find((n) => n.id === id)
           if (!node) return
 
+          // A painted mask belongs to the picture it was drawn on. Replacing the
+          // picture would leave the strokes pointing at parts of a different
+          // image, so they go with it.
+          if (node.type === 'image') {
+            const incoming = (patch as { assetId?: string }).assetId
+            const image = node.data as { assetId?: string; maskAssetId?: string; maskPreviewUrl?: string }
+            if (incoming && incoming !== image.assetId) {
+              delete image.maskAssetId
+              delete image.maskPreviewUrl
+            }
+          }
+
           Object.assign(node.data, patch)
 
           if (node.type === 'image') {
@@ -530,6 +652,15 @@ export const useCanvasStore = create<CanvasStore>((set, get) => {
             if (width > 0 && height > 0) {
               node.size = fitImageNodeSizeForCrop(width, height, data.crop)
             }
+          }
+
+          // An audio node starts as the standard card and only becomes a strip
+          // once it actually holds a track: sizing it down on creation left an
+          // empty node too small to read, and the waveform is the one case where
+          // the flat shape is right.
+          if (node.type === 'audio') {
+            const audio = node.data as { assetId?: string }
+            if (audio.assetId) node.size = { width: 294, height: 78 }
           }
 
           // Centring happens in the same commit, after the resize, so the drop
@@ -566,6 +697,30 @@ export const useCanvasStore = create<CanvasStore>((set, get) => {
       )
     },
 
+    updateImageParams: (id, patch) => {
+      commit(
+        'Change image settings',
+        (draft) => {
+          const node = imageDraft(draft, id)
+          if (!node) return
+          node.data.params = normalizeImageParams({ ...node.data.params, ...patch })
+        },
+        { coalesceKey: `iparams:${id}` },
+      )
+    },
+
+    updateAudioParams: (id, patch) => {
+      commit(
+        'Change voice settings',
+        (draft) => {
+          const node = audioDraft(draft, id)
+          if (!node) return
+          node.data.params = normalizeAudioParams({ ...node.data.params, ...patch })
+        },
+        { coalesceKey: `aparams:${id}` },
+      )
+    },
+
     /**
      * Records that a generation was requested, without talking to ComfyUI.
      *
@@ -596,23 +751,32 @@ export const useCanvasStore = create<CanvasStore>((set, get) => {
 
     clearGeneration: (id) => {
       commit('Clear generation', (draft) => {
-        const node = videoDraft(draft, id)
+        const node = draft.nodes.find((n) => n.id === id)
         if (!node) return
-        delete node.data.job
+        // Only media nodes carry a job; the cast is safe because `delete` on a
+        // missing key is a no-op and no other node type declares one.
+        delete (node.data as { job?: GenerationJob }).job
       })
     },
 
-    patchVideoJob: (id, patch) => {
+    patchJob: (id, patch, options) => {
       const doc = get().doc
       const index = doc.nodes.findIndex((node) => node.id === id)
       if (index < 0) return
 
-      const node = doc.nodes[index] as ScenvoNode<'video'>
-      const nextJob = { ...(node.data.job ?? { requestedAt: Date.now(), status: 'queued' }), ...patch }
-      const nextNodes = doc.nodes.slice()
-      nextNodes[index] = { ...node, data: { ...node.data, job: nextJob } }
+      const node = doc.nodes[index]
+      if (!node) return
+      const data = node.data as { job?: GenerationJob }
+      if (node.type !== 'image' && node.type !== 'video' && node.type !== 'audio') return
 
-      set({ doc: { ...doc, nodes: nextNodes }, dirty: true })
+      const nextJob: GenerationJob = {
+        ...(data.job ?? { requestedAt: Date.now(), status: 'queued' }),
+        ...patch,
+      }
+      const nextNodes = doc.nodes.slice()
+      nextNodes[index] = { ...node, data: { ...data, job: nextJob } }
+
+      set({ doc: { ...doc, nodes: nextNodes }, dirty: options?.quiet ? get().dirty : true })
     },
 
     setRunningNode: (runningNodeId) => set({ runningNodeId }),
@@ -1107,6 +1271,100 @@ export const useCanvasStore = create<CanvasStore>((set, get) => {
 
           const size = groupSizes.get(node.id)
           if (size) node.size = { ...size }
+        }
+      })
+
+      return moved
+    },
+
+    arrangeSelection: (ids, mode) => {
+      const { doc } = get()
+      const targets = doc.nodes.filter(
+        (n) => ids.includes(n.id) && !n.locked && n.type !== 'group',
+      )
+      if (targets.length < 2) return 0
+
+      const bounds = boundsOf(targets)
+      if (!bounds) return 0
+
+      const gap = 40
+      const positions = new Map<string, { x: number; y: number }>()
+
+      if (mode === 'row') {
+        let cursor = bounds.x
+        for (const node of [...targets].sort((a, b) => a.position.x - b.position.x)) {
+          positions.set(node.id, { x: Math.round(cursor), y: Math.round(bounds.y) })
+          cursor += node.size.width + gap
+        }
+      } else if (mode === 'column') {
+        let cursor = bounds.y
+        for (const node of [...targets].sort((a, b) => a.position.y - b.position.y)) {
+          positions.set(node.id, { x: Math.round(bounds.x), y: Math.round(cursor) })
+          cursor += node.size.height + gap
+        }
+      } else if (mode === 'grid') {
+        // Reading order, then into a near-square grid whose rows are as tall as
+        // their tallest node, so uneven sizes never overlap the row below.
+        const order = [...targets].sort(
+          (a, b) => a.position.y - b.position.y || a.position.x - b.position.x,
+        )
+        const columns = Math.ceil(Math.sqrt(order.length))
+        let cursorY = bounds.y
+        for (let start = 0; start < order.length; start += columns) {
+          const row = order.slice(start, start + columns)
+          let cursorX = bounds.x
+          let rowHeight = 0
+          for (const node of row) {
+            positions.set(node.id, { x: Math.round(cursorX), y: Math.round(cursorY) })
+            cursorX += node.size.width + gap
+            rowHeight = Math.max(rowHeight, node.size.height)
+          }
+          cursorY += rowHeight + gap
+        }
+      } else if (mode === 'stack') {
+        // A deck: each node offset just enough to show its edge, so the pile
+        // reads as one object without hiding everything underneath.
+        const offset = 18
+        targets.forEach((node, index) => {
+          positions.set(node.id, {
+            x: Math.round(bounds.x + index * offset),
+            y: Math.round(bounds.y + index * offset),
+          })
+        })
+      } else {
+        // Smart: the layered graph layout, applied to the selection only, then
+        // anchored where the selection already sat so the rest of the canvas
+        // does not jump around it.
+        const subset: ScenvoDocument = {
+          ...doc,
+          nodes: targets,
+          edges: doc.edges.filter(
+            (edge) => ids.includes(edge.source) && ids.includes(edge.target),
+          ),
+        }
+        const { positions: laid } = computeLayout(subset, { layerGap: 84, nodeGap: 36 })
+        for (const [id, point] of laid) {
+          positions.set(id, {
+            x: Math.round(bounds.x + point.x),
+            y: Math.round(bounds.y + point.y),
+          })
+        }
+      }
+
+      if (positions.size === 0) return 0
+
+      let moved = 0
+      commit(`Arrange ${mode}`, (draft) => {
+        for (const node of draft.nodes) {
+          const next = positions.get(node.id)
+          if (!next) continue
+          if (
+            Math.round(node.position.x) !== next.x ||
+            Math.round(node.position.y) !== next.y
+          ) {
+            moved += 1
+          }
+          node.position = { ...next }
         }
       })
 

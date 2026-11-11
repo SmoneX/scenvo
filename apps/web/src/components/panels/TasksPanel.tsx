@@ -22,6 +22,7 @@ export function TasksPanel() {
   const url = useComfyStore((s) => s.url)
   const error = useComfyStore((s) => s.error)
   const tasks = useComfyStore((s) => s.tasks)
+  const external = useComfyStore((s) => s.external)
   const running = useComfyStore((s) => s.running)
   const pending = useComfyStore((s) => s.pending)
   const clearFinished = useComfyStore((s) => s.clearFinished)
@@ -44,7 +45,7 @@ export function TasksPanel() {
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex items-center gap-1.5 px-2 pb-1.5">
         <span
-          className={`h-1.5 w-1.5 rounded-full ${online ? 'bg-kind-script' : 'bg-kind-danger'}`}
+          className={`h-1.5 w-1.5 rounded-full ${online ? 'bg-success' : 'bg-kind-danger'}`}
         />
         <span className="min-w-0 flex-1 truncate text-[9.5px] text-ink-3" title={url}>
           {online ? url.replace(/^https?:\/\//, '') : t('tasks.offline')}
@@ -77,63 +78,134 @@ export function TasksPanel() {
       )}
 
       <div className="min-h-0 flex-1 overflow-y-auto px-1.5 pb-2">
-        {tasks.length === 0 ? (
+        {tasks.length === 0 && external.length === 0 ? (
           <p className="px-1 py-3 text-[10.5px] leading-relaxed text-ink-3">{t('tasks.empty')}</p>
         ) : (
-          <ul className="space-y-1">
-            {tasks.map((task) => (
-              <li
-                key={task.promptId}
-                data-task={task.promptId}
-                className="rounded border border-line bg-surface-2/40 px-1.5 py-1"
-              >
-                <div className="flex items-center gap-1.5">
-                  {task.status === 'done' ? (
-                    <CircleCheck size={11} className="shrink-0 text-kind-image" />
-                  ) : task.status === 'failed' ? (
-                    <CircleX size={11} className="shrink-0 text-kind-danger" />
-                  ) : (
-                    <Loader2 size={11} className="shrink-0 animate-spin text-kind-video" />
-                  )}
-                  <button
-                    type="button"
-                    className="nowrap-ellipsis min-w-0 flex-1 text-left text-[10.5px] text-ink-1 hover:text-accent"
-                    onClick={() => focusNode(task.nodeId)}
+          <>
+            {tasks.length > 0 ? (
+              <ul className="space-y-1">
+                {tasks.map((task) => (
+                  <li
+                    key={task.promptId}
+                    data-task={task.promptId}
+                    className="rounded border border-line bg-surface-2/40 px-1.5 py-1"
                   >
-                    {task.nodeTitle}
-                  </button>
-                  {task.status === 'queued' || task.status === 'running' ? (
-                    <button
-                      type="button"
-                      className="flex h-4 w-4 shrink-0 items-center justify-center rounded text-ink-3 hover:text-kind-danger"
-                      onClick={() => void cancelGeneration(task.promptId)}
-                      title={t('action.cancel')}
-                      aria-label={t('action.cancel')}
-                    >
-                      <X size={10} />
-                    </button>
-                  ) : null}
-                </div>
+                    <div className="flex items-center gap-1.5">
+                      {task.status === 'done' ? (
+                        <CircleCheck size={11} className="shrink-0 text-success" />
+                      ) : task.status === 'failed' ? (
+                        <CircleX size={11} className="shrink-0 text-kind-danger" />
+                      ) : (
+                        <Loader2 size={11} className="shrink-0 animate-spin text-accent" />
+                      )}
+                      <button
+                        type="button"
+                        className="nowrap-ellipsis min-w-0 flex-1 text-left text-[10.5px] text-ink-1 hover:text-accent"
+                        onClick={() => focusNode(task.nodeId)}
+                      >
+                        {task.nodeTitle}
+                      </button>
+                      {task.status === 'queued' || task.status === 'running' ? (
+                        <button
+                          type="button"
+                          className="flex h-4 w-4 shrink-0 items-center justify-center rounded text-ink-3 hover:text-kind-danger"
+                          onClick={() => void cancelGeneration(task.promptId)}
+                          title={t('action.cancel')}
+                          aria-label={t('action.cancel')}
+                        >
+                          <X size={10} />
+                        </button>
+                      ) : null}
+                    </div>
 
-                <div className="mt-1 h-1 overflow-hidden rounded-full bg-surface-2">
-                  <div
-                    className={`h-full transition-[width] duration-300 ${
-                      task.status === 'failed' ? 'bg-kind-danger' : 'bg-kind-video'
-                    }`}
-                    style={{ width: `${Math.round(task.progress * 100)}%` }}
-                  />
-                </div>
+                    <div className="mt-1 h-1 overflow-hidden rounded-full bg-surface-2">
+                      <div
+                        className={`h-full transition-[width] duration-300 ${
+                          task.status === 'failed' ? 'bg-kind-danger' : 'bg-accent'
+                        }`}
+                        style={{ width: `${Math.round(task.progress * 100)}%` }}
+                      />
+                    </div>
 
-                <p className="mt-0.5 flex items-baseline justify-between text-[9px] tabular-nums text-ink-3">
-                  <span className="truncate">{task.currentNode ?? t(`video.job.${task.status}`)}</span>
-                  <span className="shrink-0">{Math.round(task.progress * 100)}%</span>
+                    <p className="mt-0.5 flex items-baseline justify-between text-[9px] tabular-nums text-ink-3">
+                      <span className="truncate">{task.currentNode ?? t(`video.job.${task.status}`)}</span>
+                      <span className="shrink-0">{Math.round(task.progress * 100)}%</span>
+                    </p>
+                    {task.message ? (
+                      <p className="mt-0.5 text-[9px] leading-tight text-kind-danger">{task.message}</p>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+
+            {/* Prompts on the ComfyUI queue that this document does not own:
+                another browser, another tab, or a run whose project is closed. */}
+            {external.length > 0 ? (
+              <div className="mt-2" data-external-tasks>
+                <p className="px-1 pb-1 text-[9px] uppercase tracking-wide text-ink-3">
+                  {t('tasks.external')}
                 </p>
-                {task.message ? (
-                  <p className="mt-0.5 text-[9px] leading-tight text-kind-danger">{task.message}</p>
-                ) : null}
-              </li>
-            ))}
-          </ul>
+                <ul className="space-y-1">
+                  {external.map((task) => (
+                    <li
+                      key={task.promptId}
+                      data-external-task={task.promptId}
+                      className="rounded border border-dashed border-line bg-surface-2/20 px-1.5 py-1"
+                    >
+                      <div className="flex items-center gap-1.5">
+                        {task.status === 'done' ? (
+                          <CircleCheck size={11} className="shrink-0 text-success/70" />
+                        ) : task.status === 'failed' ? (
+                          <CircleX size={11} className="shrink-0 text-kind-danger/80" />
+                        ) : (
+                          <Loader2 size={11} className="shrink-0 animate-spin text-accent/80" />
+                        )}
+                        <span
+                          className="nowrap-ellipsis min-w-0 flex-1 text-[10.5px] text-ink-2"
+                          title={task.promptId}
+                        >
+                          {task.nodeTitle}
+                        </span>
+                        {task.status === 'queued' || task.status === 'running' ? (
+                          <button
+                            type="button"
+                            className="flex h-4 w-4 shrink-0 items-center justify-center rounded text-ink-3 hover:text-kind-danger"
+                            onClick={() => void cancelGeneration(task.promptId)}
+                            title={t('action.cancel')}
+                            aria-label={t('action.cancel')}
+                          >
+                            <X size={10} />
+                          </button>
+                        ) : null}
+                      </div>
+
+                      {task.status === 'queued' || task.status === 'running' ? (
+                        <div className="mt-1 h-1 overflow-hidden rounded-full bg-surface-2">
+                          <div
+                            className="h-full bg-accent/70 transition-[width] duration-300"
+                            style={{ width: `${Math.round(task.progress * 100)}%` }}
+                          />
+                        </div>
+                      ) : null}
+
+                      <p className="mt-0.5 flex items-baseline justify-between text-[9px] tabular-nums text-ink-3">
+                        <span className="truncate">
+                          {task.currentNode ?? t(`video.job.${task.status}`)}
+                        </span>
+                        <span className="shrink-0">{Math.round(task.progress * 100)}%</span>
+                      </p>
+                      {task.message ? (
+                        <p className="mt-0.5 text-[9px] leading-tight text-kind-danger">
+                          {task.message}
+                        </p>
+                      ) : null}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+          </>
         )}
       </div>
 
