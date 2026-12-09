@@ -1,0 +1,19 @@
+cff-version: 1.2.0
+message: "If you use Scenvo in academic or professional work, please cite it using this file."
+title: Scenvo
+abstract: >-
+  A local-first, offline-capable multimodal canvas workbench for image, video
+  and audio workflows, driven by a ComfyUI backend that you host yourself.
+type: software
+authors:
+  - name: "李哥"
+    alias: "Scenvo Authors"
+version: 0.2.0
+license: Apache-2.0
+keywords:
+  - local-first
+  - offline
+  - air-gapped
+  - comfyui
+  - canvas
+  - multimodal

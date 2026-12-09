@@ -2,6 +2,11 @@
 
 Scenvo does not ship a model. It drives the ones you already have.
 
+Model names here are descriptive. MiniMax, Qwen, IndexTTS and their marks belong
+to their respective owners; naming a model implies no endorsement either way.
+The licence of a weight file governs your use of that model, not this
+repository.
+
 The contract is a workflow file: you build and tune the graph in ComfyUI, Scenvo
 converts it to API format, and from then on a click on a node submits that graph
 with a handful of values replaced.
@@ -11,7 +16,7 @@ Three workflows ship with the canvas:
 | Node | Workflow | Template | What it does |
 | --- | --- | --- | --- |
 | video | MiniMax H3 | `minimax-h3.api.json` | text- and reference-to-video, with `@图片1` / `@视频1` / `@音频1` references |
-| image | Qwen 2.1 Turbo, nine steps | `qwen-image-edit.api.json` | edit, outpaint, object removal and masked repaint, with `<image1>`, `<image2>` … references |
+| image | Qwen 2.1 Turbo, nine steps | `qwen-image-edit.api.json` | edit, outpaint, object removal and masked repaint, with `@图片1`, `@图片2` … in the prompt, sent as `<image1>`, `<image2>` … |
 | audio | IndexTTS 2.5 | `indextts-2.5.api.json` | speech synthesis that clones the voice of a reference recording |
 
 They share one bridge ([`providers/comfy/runtime.ts`](../apps/web/src/providers/comfy/runtime.ts)):
@@ -85,31 +90,53 @@ on the node closes it.
 
 ## Image workflows (Qwen 2.1 Turbo, nine steps)
 
-The image node's workflow panel submits `qwen-image-edit.api.json` in one of four
-modes — edit, outpaint, remove, inpaint — all on the template's own turbo chain:
+The image node's workflow panel submits `qwen-image-edit.api.json` in one of five
+modes — text, edit, outpaint, remove, inpaint — all on the template's own turbo chain:
 the nine-step sigma schedule, euler, cfg 1. A click on the node opens the panel
 directly beneath it and a click on another node (or the same one) closes it;
 selecting anything else closes it too. The node's own picture is the first
-reference and wired images follow in connection order, so the prompt addresses
-them as `<image1>`, `<image2>` … — the convention the workflow's own example
-prompts use.
+reference and wired images follow in connection order: the prompt's `@` list
+offers them as 图片1, 图片2 …, each token carrying its thumbnail. A run rewrites
+those tokens into `<image1>`, `<image2>` … — the convention the workflow's own
+example prompts use — so the saved prompt stays readable and the queue receives
+the form the encoder expects.
 
 | Control | Where it lands in the graph |
 | --- | --- |
 | Prompt | `TextEncodeQwenImage21.prompt` |
-| Resolution | `TextEncodeQwenImage21.resolution` — square-equivalent pixels, or 0 to keep each reference at its own size |
+| Resolution | `TextEncodeQwenImage21.resolution` — 1K (1024) or native 2K (2048), or 0 to keep each reference at its own size |
+| Aspect | Text-to-image only; `auto` keeps the square latent, a ratio feeds `LatentUpscale` |
 | References | `images.image_1` … `images.image_16` on the text encoder |
 | Outpaint border | `ImagePadForOutpaint.left/top/right/bottom`, in pixels on an 8px grid |
-| Mask | An uploaded white-on-black PNG, read through `ImageToMask` (red channel) |
+| Selection | An uploaded white-on-black PNG, read through `ImageToMask` (red channel) |
 
 The output latent takes the first reference's aspect ratio, which is why the
-panel has no ratio control: the source picture already decides the frame. An
-edit is non-destructive. The source keeps its picture, prompt and settings, and
-the result arrives as a new image node wired to it, so the two can be compared
-and the result edited again.
+ratio control only appears in text-to-image: an edit's frame is the picture's
+own, and resizing its latent would shift the edit. An edit is non-destructive.
+The source keeps its picture, prompt and settings, and the result arrives as a
+new image node wired to it, so the two can be compared and the result edited
+again.
 
-### The four modes
+The workbench itself keeps the mode row, the prompt and the selection brush; 调参
+opens as a second column beside it — same top, one gap to its right — with 画面比例,
+分辨率 and 种子 (and the outpaint border), the same second level the video node
+uses. Both resolution tiers are the model's
+own: 2K is Qwen-Image-2.1's native four-megapixel budget — 2048×2048, 2400×1792,
+1792×2400, 2528×1696, 1696×2528, 2752×1536 and 1536×2752 — and 1K is the
+encoder's one-megapixel default: 1024×1024, 1152×864, 864×1152, 1248×832,
+832×1248, 1536×864 and 864×1536. 21:9 is not in the model's seven-ratio table;
+it keeps the same budget on the 32px grid (3136×1344 at 2K).
 
+### The five modes
+
+- **Text** (`QwenText`) sends the prompt alone and ignores wired pictures. The
+  encoder's own empty latent is the starting point: `auto` keeps its square, and
+  a chosen ratio stretches that zero latent onto the frame with `LatentUpscale`.
+  The latent is 64-channel because the Qwen 2.1 VAE is, and no stock empty-latent
+  node produces that shape — resizing the encoder's own output is what keeps the
+  channels right. That VAE compresses 16 pixels per cell while `LatentUpscale`
+  sizes on the 8px grid, so the requested frame is halved on the way in; without
+  that, a 1536×2752 request decodes to 3072×5504.
 - **Edit** (`QwenEdit`) sends the source and the wired references straight to
   the text encoder. The latent comes from the encoder's own output, so the whole
   picture can change.
@@ -121,7 +148,7 @@ and the result edited again.
   `ImageCompositeMasked`), so the untouched pixels are the untouched pixels. The
   panel shows the resulting canvas size and refuses a run with every side at
   zero.
-- **Remove** (`QwenRemove`) paints the area to delete. The painted mask is
+- **Remove** (`QwenRemove`) deletes what the selection covers. The painted mask is
   thresholded to a solid marker and a green copy of the picture is composited
   over it with `ImageCompositeMasked`; the prompt then asks for the green area to
   be removed, which is the convention the community workflow used. A slightly
@@ -138,14 +165,24 @@ the encoder's working size (`ImageScale`), masks that real latent, and composite
 the untouched original back over the decoded result. This is the crop/restore
 idea of the community workflow, rebuilt from stock nodes.
 
-Painting happens on the picture itself. The overlay is capped at 1600px on its
-long side — enough for the node's size — while the saved mask is a full-size
-white-on-black PNG in the asset store: strokes are blurred slightly before that
-flattening so the repaint edge is feathered instead of a hard rectangle. The mask
-follows its asset, survives a reload, and is cleared when the node receives a
-different picture.
+Painting happens on the picture itself, and the selection is not tied to the
+remove and repaint modes: every mode except text shows the same brush, so a
+region painted while editing a prompt is already there when the mode changes.
+The overlay is capped at 1600px on its long side — enough for the node's size —
+while the saved mask is a full-size white-on-black PNG in the asset store:
+strokes are blurred slightly before that flattening so the repaint edge is
+feathered instead of a hard rectangle. The selection follows its picture,
+survives a reload, and is cleared when that picture is replaced.
 
-`ImagePadForOutpaint`, `ImageScale`, `VAEEncode`, `SetLatentNoiseMask`,
+A selection can also be handed down the wire. An image node that has no picture
+of its own reads the first wired picture's selection and uses that picture as
+the edit base; the selection block says which picture it came from instead of
+offering a brush, since two masks on one node would be ambiguous. The picture
+that owns the selection stays the base for the run, so the painted region and
+the picture it was painted on always travel together. Wired pictures after the
+first never supply a selection.
+
+`LatentUpscale`, `ImagePadForOutpaint`, `ImageScale`, `VAEEncode`, `SetLatentNoiseMask`,
 `ThresholdMask`, `GrowMask`, `InvertMask`, `CropMask`, `MaskToImage`,
 `ImageToMask`, `ImageCompositeMasked`, `GetImageSize` and `EmptyImage` all ship
 with ComfyUI. The community workflow's third-party nodes are not delivered and not

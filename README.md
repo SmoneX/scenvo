@@ -124,7 +124,7 @@ headers, so a cross-origin page cannot submit a prompt.
 Requires **Node.js 20 or newer** and **pnpm 9**.
 
 ```bash
-git clone https://github.com/scenvo/scenvo.git
+git clone https://github.com/SmoneX/scenvo.git
 cd scenvo
 pnpm install
 pnpm dev
@@ -286,9 +286,60 @@ Issues and pull requests are welcome. Read [CONTRIBUTING.md](./CONTRIBUTING.md)
 first — it covers the commit style, the test expectations, and the one rule that
 matters most: **do not commit media or model weights.**
 
+## Usage boundaries
+
+Scenvo is a local-first canvas. It runs no online service, has no accounts and
+collects no telemetry; generation comes from a ComfyUI (or compatible) backend
+you run yourself.
+
+**What is and is not included**
+
+- This repository contains application code only. It ships no model weights,
+  LoRAs, third-party nodes or generated media.
+- Model and LoRA licences are set by their respective rights holders and may
+  restrict commercial use. Check them before you connect a backend.
+
+**Where it fits**
+
+- Personal or internal offline and air-gapped work, prototyping and teaching.
+- Connecting to a self-hosted inference backend on hardware you control.
+
+**Evaluate before use**
+
+- Regulated environments such as classified, defence, medical, financial or
+  safety-critical work: the software has not been assessed for them and makes
+  no compliance claim.
+- Real people's likenesses, minors, or other people's works: obtain the
+  necessary permissions and follow applicable deepfake-disclosure, copyright
+  and personality-rights rules.
+- Any unlawful use, or use that infringes the rights of others.
+
+**Responsibility**
+
+- You are responsible for prompts, input media and generated output.
+- The software is provided "as is", without warranties of any kind and without
+  any promise of support, availability or security.
+- This section is usage guidance, not an additional restriction on the
+  Apache-2.0 licence.
+
+**Name and endorsement**
+
+- Apache-2.0 grants no right to the "Scenvo" name or marks. Do not imply that
+  the author or this project endorses your product or deployment.
+- Third-party model names appear for compatibility only. MiniMax, Qwen,
+  IndexTTS and their marks belong to their respective owners; naming a model
+  implies neither that its owner endorses Scenvo nor that Scenvo endorses it.
+- Scenvo is a personal project, unrelated to any employer, and does not
+  represent anyone else's position.
+
 ## License
 
-Apache-2.0. See [LICENSE](./LICENSE) and [NOTICE](./NOTICE).
+Apache-2.0. See [LICENSE](./LICENSE) and [NOTICE](./NOTICE). Authorship is
+recorded in [AUTHORS](./AUTHORS); if you cite the project, use
+[CITATION.cff](./CITATION.cff).
+
+The web build includes the full texts of its third-party dependencies in
+[THIRD_PARTY_LICENSES.txt](./apps/web/public/THIRD_PARTY_LICENSES.txt).
 
 Scenvo does not ship model weights. If you connect it to a model provider, that
 provider's licence governs your use of the model — some permit commercial use,

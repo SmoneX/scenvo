@@ -55,8 +55,10 @@ an individual is officially representing the community in public spaces.
 ## Enforcement
 
 Instances of abusive, harassing or otherwise unacceptable behaviour may be
-reported to the maintainers at **conduct@scenvo.dev**. All complaints will be
-reviewed and investigated promptly and fairly.
+reported to the maintainers by contacting [@SmoneX](https://github.com/SmoneX)
+on GitHub. If a public issue is not appropriate, open one without details and
+the maintainer will arrange a private channel. All complaints will be reviewed
+and investigated promptly and fairly.
 
 All maintainers are obligated to respect the privacy and security of the
 reporter of any incident.

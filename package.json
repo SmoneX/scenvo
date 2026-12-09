@@ -4,13 +4,13 @@
   "private": true,
   "description": "Scenvo \u2014 Open multimodal canvas workbench",
   "license": "Apache-2.0",
-  "homepage": "https://github.com/scenvo/scenvo",
+  "homepage": "https://github.com/SmoneX/scenvo",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/scenvo/scenvo.git"
+    "url": "git+https://github.com/SmoneX/scenvo.git"
   },
   "bugs": {
-    "url": "https://github.com/scenvo/scenvo/issues"
+    "url": "https://github.com/SmoneX/scenvo/issues"
   },
   "packageManager": "pnpm@9.15.4",
   "engines": {
@@ -32,7 +32,8 @@
     "smoke:media": "node scripts/check-media.mjs",
     "smoke:link": "node scripts/check-link-ui.mjs",
     "smoke:ux": "node scripts/check-node-ux.mjs",
-    "comfy:api": "node scripts/extract-comfy-api.mjs"
+    "comfy:api": "node scripts/extract-comfy-api.mjs",
+    "licenses": "node scripts/collect-licenses.mjs"
   },
   "devDependencies": {
     "typescript": "^5.7.3"

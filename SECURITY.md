@@ -4,9 +4,10 @@
 
 Please **do not** open a public issue for a security problem.
 
-Report it privately to **security@scenvo.dev**, or use GitHub's private
-vulnerability reporting on the repository page (Security → Report a
-vulnerability). Include:
+Report it privately through GitHub's private vulnerability reporting on the
+repository page (Security → Report a vulnerability). If that is unavailable,
+open an issue without exploit details and ask the maintainer to arrange a
+private channel. Include:
 
 - What the issue allows an attacker to do
 - Steps to reproduce, with a minimal project file if one is needed
