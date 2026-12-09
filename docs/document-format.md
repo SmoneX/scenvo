@@ -158,7 +158,8 @@ extension to 30).
 `job` is optional and records the last request: `queued`, `running`, `done` or
 `failed`. Keeping it in the document is deliberate — reopening a project should
 show that a clip was requested and never arrived, rather than presenting an
-empty node as if nothing had happened. `previewUrl` is still stripped on save.
+empty node as if nothing had happened. `previewUrl` is stripped on save and on
+import; the parser keeps the `assetId` and drops any URL a shared file supplies.
 
 ### `image` crop
 

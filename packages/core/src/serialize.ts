@@ -43,8 +43,12 @@ export function createDocument(name = 'Untitled project'): ScenvoDocument {
 
 /**
  * Object URLs are bound to the page session that created them. They are dropped
- * on save; the asset id is what actually persists, and the UI rehydrates a
- * fresh URL from the asset store on load.
+ * on save and on import; the asset id is what actually persists, and the UI
+ * rehydrates a fresh URL from the asset store on load.
+ *
+ * Dropping them on import matters for more than dead handles: a `.scv` is
+ * untrusted input, and a hand-written `previewUrl` can point at any host. Left
+ * in place, the media nodes would fetch it as soon as the project opens.
  */
 function stripEphemeral(nodes: readonly ScenvoNode[]): ScenvoNode[] {
   return nodes.map((node) => {
@@ -354,6 +358,10 @@ export function fromScv(text: string): ParseResult {
   }
 
   const document = parsed.data as unknown as ScenvoDocument
+
+  // Keep the local asset references, but never the URLs: a shared file must not
+  // be able to make the app request a remote picture or audio track.
+  document.nodes = stripEphemeral(document.nodes)
 
   const nodeIds = new Set<string>()
   for (const node of document.nodes) {

@@ -2,10 +2,11 @@
 
 Scenvo does not ship a model. It drives the ones you already have.
 
-Model names here are descriptive. MiniMax, Qwen, IndexTTS and their marks belong
-to their respective owners; naming a model implies no endorsement either way.
-The licence of a weight file governs your use of that model, not this
-repository.
+Model and node-class names here are compatibility identifiers, not
+recommendations. They belong to their respective owners; naming one implies no
+endorsement either way. The licence of a weight file governs your use of that
+model, not this repository. Scenvo distributes no weights, LoRAs, third-party
+nodes or workflow graphs.
 
 The contract is an API-format workflow file that you import once for each node
 kind. You build and tune the graph in ComfyUI, export it, and Scenvo submits that
@@ -14,11 +15,11 @@ graph with a handful of values replaced.
 Scenvo ships no workflow. The three node kinds have contracts, not bundled
 graphs:
 
-| Node | Model family | Classes and wiring the contract needs |
-| --- | --- | --- |
-| video | MiniMax H3 | `MiniMaxH3ReferenceToVideo`; a prompt source wired into it; a resolution source (`ResolutionSelector` or a width link); a seed source (`SelfLiftH3Sampler`, `KSampler` or `RandomNoise`); a `BasicScheduler`; and `SaveVideo` or `VHS_VideoCombine` |
-| image | Qwen 2.1 Turbo | `TextEncodeQwenImage21`; `SamplerCustomAdvanced`; `RandomNoise` or `KSampler`; `VAEDecode` with a VAE linked; `SaveImage` |
-| audio | IndexTTS 2.5 | `IndexTTS2_5Node`; `SaveAudioMP3` or `SaveAudio` |
+| Node | Classes and wiring the contract needs |
+| --- | --- |
+| video | `MiniMaxH3ReferenceToVideo`; a prompt source wired into it; a resolution source (`ResolutionSelector` or a width link); a seed source (`SelfLiftH3Sampler`, `KSampler` or `RandomNoise`); a `BasicScheduler`; and `SaveVideo` or `VHS_VideoCombine` |
+| image | `TextEncodeQwenImage21`; `SamplerCustomAdvanced`; `RandomNoise` or `KSampler`; `VAEDecode` with a VAE linked; `SaveImage` |
+| audio | `IndexTTS2_5Node`; `SaveAudioMP3` or `SaveAudio` |
 
 Everything else in the graph — loaders, LoRAs, attention patches, the upscaler,
 third-party nodes — is yours. Scenvo finds the classes above wherever they sit
@@ -32,7 +33,7 @@ result, attach it to a node.
 
 ## Why the workflow is not rebuilt in TypeScript
 
-A tuned graph is not four nodes. An H3 video graph can be a hundred nodes in the
+A tuned graph is not four nodes. A video graph can be a hundred nodes in the
 editor: two LoRAs, a block-sparse attention patch, a sigma shift, a chunked
 feed-forward wrapper, a two-stage sampler and its upscaler. Rebuilding that in
 code would mean re-deriving every decision, and every ComfyUI-side tweak would
@@ -109,7 +110,7 @@ on the node closes it.
   `LoadImage` behind in the imported graph. ComfyUI validates every node it is
   given, including orphans, so those are pruned before submission.
 
-## Image workflows (Qwen 2.1 Turbo)
+## Image workflows
 
 The image node submits the image workflow you imported in one of five modes —
 text, edit, outpaint, remove, inpaint — keeping that graph's turbo chain. A click
@@ -214,7 +215,7 @@ The image workflow's loaders must point at the model files you use — the Qwen
 the graph names. Scenvo neither ships nor verifies those files; install them in
 ComfyUI and export the graph that uses them.
 
-## Speech (IndexTTS 2.5)
+## Speech
 
 The audio node submits the audio workflow you imported. Clicking the
 node (without dragging) opens the panel directly beneath it, and clicking the
@@ -235,7 +236,9 @@ voice, and the graph tells them apart by the source node's type.
 
 IndexTTS clones a voice, so a reference recording is mandatory. A wired audio
 node wins; otherwise the node's current clip is used, which is what "say this
-again in the voice already here" means. The finished clip replaces the node's
+again in the voice already here" means. Use only a recording you have permission
+to clone; the app shows a one-time reminder before a reference is chosen or a
+run is submitted. The finished clip replaces the node's
 audio in place.
 
 The panel's reference picker writes into that graph rather than into the node
@@ -255,13 +258,17 @@ controls that would do nothing.
 
 This is the only one of the three contracts that needs `custom_nodes/`: install
 `ComfyUI-IndexTTS-2.5` for `IndexTTS2_5Node`, plus ComfyUI's own `SaveAudioMP3`
-or `SaveAudio`. Scenvo does not ship that pack. The H3 and image workflows can be
-built from stock ComfyUI nodes and the model files their graph names.
+or `SaveAudio`. Scenvo does not ship that pack. The video and image workflows can
+be built from stock ComfyUI nodes and the model files their graph names.
 
 ## Addressing ComfyUI
 
 The client talks to `http://127.0.0.1:8188` by default; change it in the tasks
 tab.
+
+The dev server binds to the LAN and proxies `/comfy`, so anyone who can reach
+`:5600` can also reach ComfyUI through it. Use a trusted network and do not
+expose the port to the internet; ComfyUI has no authentication of its own.
 
 **In development** requests run through Vite's `/comfy` proxy. This is not a
 convenience — ComfyUI sends no CORS headers, so a page on `:5600` cannot call

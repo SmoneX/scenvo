@@ -89,6 +89,36 @@ describe('document round trip', () => {
     expect(parsed.nodes[1]?.data.assetId).toBeUndefined()
   })
 
+  it('drops media URLs from imported documents', () => {
+    const doc = sample()
+    const image = doc.nodes[1] as ScenvoNode
+    image.data = {
+      ...image.data,
+      assetId: 'asset_local',
+      previewUrl: 'https://tracker.example/pixel.png',
+      maskAssetId: 'mask_local',
+      maskPreviewUrl: 'https://tracker.example/mask.png',
+    } as never
+
+    // Bypass toScv: it strips the URLs on save, and this must exercise the
+    // parser's own handling of a hand-written file.
+    const result = fromScv(JSON.stringify(doc))
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+
+    const imported = result.document.nodes[1] as ScenvoNode
+    const data = imported.data as {
+      assetId?: string
+      maskAssetId?: string
+      previewUrl?: string
+      maskPreviewUrl?: string
+    }
+    expect(data.assetId).toBe('asset_local')
+    expect(data.maskAssetId).toBe('mask_local')
+    expect(data.previewUrl).toBeUndefined()
+    expect(data.maskPreviewUrl).toBeUndefined()
+  })
+
   it('writes identical bytes for an unchanged canvas', () => {
     const doc = sample()
     expect(toScv(doc)).toBe(toScv(doc))

@@ -334,6 +334,9 @@ const zh = {
   'audio.replaceReference': '替换参考音频',
   'audio.unlinkReference': '断开参考音频',
   'audio.referenceHint': '克隆音色必需',
+  'audio.consentHint': '仅克隆你拥有授权的声音',
+  'audio.consent':
+    '克隆音色前请确认：你拥有该声音的使用授权，并且不会用于冒充、诈骗或虚假代言。是否继续？',
   'audio.referenceAdded': '已添加参考音频',
   'audio.referenceReplaced': '已替换参考音频',
   'audio.referenceFailed': '参考音频读取失败',
@@ -800,6 +803,9 @@ const en: Record<keyof typeof zh, string> = {
   'audio.replaceReference': 'Replace reference',
   'audio.unlinkReference': 'Unlink reference',
   'audio.referenceHint': 'Required — cloned as the voice',
+  'audio.consentHint': 'Only clone voices you have permission to use',
+  'audio.consent':
+    'Before cloning a voice, confirm that you have permission to use it and will not use it to impersonate, defraud or make false endorsements. Continue?',
   'audio.referenceAdded': 'Reference audio added',
   'audio.referenceReplaced': 'Reference audio replaced',
   'audio.referenceFailed': 'Could not read that audio file',

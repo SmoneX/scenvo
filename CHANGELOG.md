@@ -7,8 +7,14 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-10
+
 ### Changed
 
+- **Imported projects cannot load remote media.** `previewUrl` and
+  `maskPreviewUrl` are dropped when a `.scv` is opened, and rebuilt only from the
+  local asset store. A shared project file can no longer make the app request an
+  external URL.
 - **Scenvo no longer bundles ComfyUI workflows.** The three API-format graphs
   that shipped with the canvas were community-derived and carried node classes
   and model filenames the project cannot redistribute or support. They are gone.
@@ -23,6 +29,20 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   defaults its output to `./workflow.api.json` instead of a checked-in template.
   Exports are ignored by git and rejected by CI, so they cannot enter the
   repository. Import that file in the app.
+- **The npm registry is no longer pinned to a mirror.** The project-level
+  `.npmrc` pointed every install at `registry.npmmirror.com`; it now leaves the
+  registry to the user's own configuration. A local mirror still works, but it is
+  opt-in rather than imposed on everyone who clones the repository.
+- **The README no longer names model families.** It describes video, image
+  editing and speech workflow contracts instead. Model and node-class names
+  remain in `docs/comfyui.md` only as compatibility identifiers, with an explicit
+  no-endorsement notice.
+- **Voice cloning asks for a one-time rights acknowledgement.** The audio node
+  shows a permission reminder and asks for confirmation before a reference is
+  chosen or a run is submitted; the answer is remembered per browser. The README
+  and ComfyUI guide state that cloning another person's voice requires their
+  explicit consent and must not be used for impersonation, fraud or false
+  endorsement.
 
 ### Added
 
@@ -722,7 +742,8 @@ running a graph against real models comes next.
   live in the local asset store.
 - No model weights are bundled and no network requests are made by the canvas.
 
-[Unreleased]: https://github.com/SmoneX/scenvo/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/SmoneX/scenvo/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/SmoneX/scenvo/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/SmoneX/scenvo/compare/v0.1.3...v0.2.0
 [0.1.3]: https://github.com/SmoneX/scenvo/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/SmoneX/scenvo/compare/v0.1.1...v0.1.2

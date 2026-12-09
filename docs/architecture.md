@@ -446,5 +446,6 @@ frame rather than only that the frame is the right size.
 - **No server.** The canvas release is a static client. Persistence is IndexedDB.
 - **No collaboration.** CRDTs would double the complexity for a feature most
   users of a local tool do not need yet.
-- **No model execution.** Ports and the graph model exist so that execution can
-  be added without redesign, but nothing runs yet.
+- **No bundled model runtime.** The canvas runs no model. Execution is delegated
+  to a ComfyUI backend through provider adapters; models, custom nodes and
+  workflow graphs stay on that backend.

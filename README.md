@@ -16,11 +16,10 @@ machine, and talks to an inference backend you control — a local ComfyUI
 instance.
 
 Scenvo ships no model weights and sends nothing anywhere by default. One provider
-exists today — ComfyUI — with contracts for three node kinds: MiniMax H3 for
-video, Qwen 2.1 Turbo for image editing, and IndexTTS 2.5 for speech. Scenvo
-ships no workflow graph; you import the API-format workflows you tuned in
-ComfyUI. The boundary around the provider is a declaration rather than a fork,
-so another backend is data, not a branch in the graph code.
+exists today — ComfyUI — with contracts for three node kinds: video, image
+editing and speech. Scenvo ships no workflow graph; you import the API-format
+workflows you tuned in ComfyUI. The boundary around the provider is a declaration
+rather than a fork, so another backend is data, not a branch in the graph code.
 
 ## Why another canvas tool
 
@@ -42,12 +41,17 @@ Scenvo takes the opposite stance.
 ## What it drives
 
 Scenvo does not ship a model or a workflow. It drives the ComfyUI you already
-run — more precisely, the workflows you already tuned. A video node follows a
-MiniMax H3 contract; an image node follows Qwen 2.1 Turbo; an audio node follows
-IndexTTS 2.5. You import one API-format graph per kind in the tasks tab, and
-Scenvo replaces only the values the node owns — prompt, references, and the
-handful of settings in its panel. Everything else in the graph, from LoRAs to
-third-party nodes, stays exactly as you built it.
+run — more precisely, the workflows you already tuned. A video node, an image
+node and an audio node each follow a separate workflow contract. You import one
+API-format graph per kind in the tasks tab, and Scenvo replaces only the values
+the node owns — prompt, references, and the handful of settings in its panel.
+Everything else in the graph, from LoRAs to third-party nodes, stays exactly as
+you built it.
+
+The concrete node classes each contract expects are listed in
+[`docs/comfyui.md`](./docs/comfyui.md). Model names in that document are
+compatibility identifiers, not recommendations; the licence of a weight file
+governs your use of that model, not this repository.
 
 A graph is never rewritten in code, and no graph is bundled here.
 `scripts/extract-comfy-api.mjs` has ComfyUI convert your workflow with its own
@@ -84,12 +88,12 @@ headers, so a cross-origin page cannot submit a prompt.
   that cuts them on click
 - Image crop with ratio presets; producing a crop writes a new file and a new,
   already-connected node
-- Instruction-based image editing through Qwen 2.1 Turbo: the node's own picture
-  is `<image1>`, wired pictures follow, and the result lands as a new linked node
-  so the source is never overwritten
-- Audio node with waveform playback and voice cloning through IndexTTS 2.5 — the
-  voice is a wired audio node, or the clip the node already holds, with speed and
-  eight emotion presets from the panel
+- Instruction-based image editing through the image workflow: the node's own
+  picture is `<image1>`, wired pictures follow, and the result lands as a new
+  linked node so the source is never overwritten
+- Audio node with waveform playback and voice cloning through the audio
+  workflow — the voice is a wired audio node, or the clip the node already holds,
+  with speed and eight emotion presets from the panel
 - Nodes are named on creation (`图片1`, `图片2` …) by kind
 - Cycle detection, duplicate rejection and live feedback while dragging a link
 - Resize, collapse, lock, duplicate, group, z-order
@@ -137,6 +141,10 @@ Open <http://localhost:5600>.
 The dev server binds to your LAN as well, so other machines on the network can
 open the workbench at `http://<your-ip>:5600`. This is how Scenvo is normally
 used inside a small team: one machine serves, everyone else opens a browser tab.
+
+The dev server has no authentication, and its `/comfy` proxy reaches your
+ComfyUI from any machine that can open the page. Keep it on a trusted LAN and do
+not expose port 5600 to the internet.
 
 ### Build
 
@@ -258,20 +266,20 @@ parsing live there rather than in the UI.
 
 ## Status
 
-0.2.0 supports three ComfyUI workflow contracts end to end: you wire a prompt to
+0.3.0 supports three ComfyUI workflow contracts end to end: you wire a prompt to
 a video node, press Generate, watch the percentage, and the finished clip lands
-back on the node. The same loop edits pictures through Qwen 2.1 Turbo and
-synthesises voice through IndexTTS 2.5 once you import each workflow.
+back on the node. The same loop edits pictures through the image contract and
+synthesises voice through the audio contract once you import each workflow.
 
 - [x] Infinite canvas, five node types, typed connections
 - [x] Undo/redo, grouping, project persistence, `.scv` import/export
 - [x] Dark/light themes, Chinese and English
-- [x] ComfyUI execution for MiniMax H3 — text-to-video and reference-to-video,
-      with a user-imported API workflow
-- [x] ComfyUI image editing with Qwen 2.1 Turbo — `<imageN>` references and
-      non-destructive, connected results
-- [x] ComfyUI speech with IndexTTS 2.5 — five languages, speed, eight emotion
-      presets, and a cloned voice taken from the graph
+- [x] ComfyUI execution for the video contract — text-to-video and
+      reference-to-video, with a user-imported API workflow
+- [x] ComfyUI image editing through the image contract — `<imageN>` references
+      and non-destructive, connected results
+- [x] ComfyUI speech through the audio contract — five languages, speed, eight
+      emotion presets, and a cloned voice taken from the graph
 - [x] `@图片1` references numbered the way the graph fills its own slots
 - [ ] A second provider. Nothing is planned; the boundary is there for whoever
       needs one.
@@ -311,9 +319,11 @@ you run yourself.
 - Regulated environments such as classified, defence, medical, financial or
   safety-critical work: the software has not been assessed for them and makes
   no compliance claim.
-- Real people's likenesses, minors, or other people's works: obtain the
+- Real people's likenesses, minors, other people's voices or works: obtain the
   necessary permissions and follow applicable deepfake-disclosure, copyright
-  and personality-rights rules.
+  and personality-rights rules. Voice cloning requires the speaker's explicit
+  consent and must not be used to impersonate, defraud or make false
+  endorsements.
 - Any unlawful use, or use that infringes the rights of others.
 
 **Responsibility**
@@ -328,8 +338,8 @@ you run yourself.
 
 - Apache-2.0 grants no right to the "Scenvo" name or marks. Do not imply that
   the author or this project endorses your product or deployment.
-- Third-party model names appear for compatibility only. MiniMax, Qwen,
-  IndexTTS and their marks belong to their respective owners; naming a model
+- Third-party model names may appear in the technical documentation for
+  compatibility only. They belong to their respective owners; naming a model
   implies neither that its owner endorses Scenvo nor that Scenvo endorses it.
 - Scenvo is a personal project, unrelated to any employer, and does not
   represent anyone else's position.

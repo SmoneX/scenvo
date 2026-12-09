@@ -74,7 +74,7 @@ export interface TextNodeData extends NodeDataBase {
 export interface MediaAssetRef {
   /** Id of the asset in the asset store. */
   assetId?: string
-  /** Object URL or remote URL for preview. Never persisted to disk. */
+  /** Object URL for preview. Never persisted; dropped on save and import. */
   previewUrl?: string
   /** Original file name, for display. */
   fileName?: string
@@ -116,7 +116,7 @@ export interface ImageNodeData extends NodeDataBase, MediaAssetRef {
    * Stored as a full-size white-on-black picture, so it survives a reload and
    * maps back onto the source without knowing anything about the brush that drew
    * it. `maskPreviewUrl` is an object URL like `previewUrl` and is dropped on
-   * save.
+   * save and import.
    */
   maskAssetId?: string
   maskPreviewUrl?: string

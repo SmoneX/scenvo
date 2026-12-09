@@ -73,6 +73,33 @@ const PLACEHOLDER_WAVE = Array.from({ length: 48 }, () => 0.14)
 const WAVE_CENTER = 50
 const WAVE_AMPLITUDE = 44
 
+const VOICE_CONSENT_KEY = 'scenvo.voiceConsent.v1'
+
+/**
+ * One-time acknowledgement before a voice is cloned.
+ *
+ * Checked both when a reference is chosen and when a run is submitted, so a
+ * project opened with a voice already wired in is still gated. The answer is
+ * remembered per browser; the panel keeps the rule visible either way.
+ */
+function confirmVoiceConsent(message: string): boolean {
+  try {
+    if (window.localStorage.getItem(VOICE_CONSENT_KEY) === '1') return true
+  } catch {
+    // Storage can be unavailable; ask again rather than assuming consent.
+  }
+
+  if (!window.confirm(message)) return false
+
+  try {
+    window.localStorage.setItem(VOICE_CONSENT_KEY, '1')
+  } catch {
+    // Consent still applies to this action if storage is blocked.
+  }
+
+  return true
+}
+
 export function AudioNode(props: NodeProps) {
   const node = useStoreNode(props.id, 'audio')
   const { t } = useI18n()
@@ -193,6 +220,8 @@ export function AudioNode(props: NodeProps) {
    * reference numbering does not jump when a take is re-recorded.
    */
   const pickVoice = async () => {
+    if (!confirmVoiceConsent(t('audio.consent'))) return
+
     const file = await pickMediaFile('audio')
     if (!file) return
     if (kindOfFile(file) !== 'audio') {
@@ -257,6 +286,8 @@ export function AudioNode(props: NodeProps) {
   }
 
   const generate = async () => {
+    if (hasVoice && !confirmVoiceConsent(t('audio.consent'))) return
+
     setSubmitting(true)
     try {
       const result = await submitGeneration(props.id)
@@ -694,6 +725,9 @@ function AudioTtsPanel({
         </button>
         <span className="text-[9px] leading-tight text-ink-3">{t('audio.referenceHint')}</span>
       </div>
+      <p className="-mt-1 mb-2 text-[9px] leading-tight text-ink-3">
+        {t('audio.consentHint')}
+      </p>
       {voiceCount > 1 ? (
         <p className="-mt-1 mb-2 text-[9px] text-ink-3">
           {t('audio.referenceFirst', { count: voiceCount })}
