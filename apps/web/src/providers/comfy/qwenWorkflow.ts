@@ -2,12 +2,16 @@
  * Copyright 2026 The Scenvo Authors
  * SPDX-License-Identifier: Apache-2.0
  *
- * Builds a ComfyUI prompt for the four Qwen Image 2.1 turbo workflows.
+ * Builds a ComfyUI prompt for the five Qwen Image 2.1 turbo workflows.
  *
  * The chain in `./workflows/qwen-image-edit.api.json` is the user's own tuning:
  * the turbo UNet, the task LoRA, the nine-step sigma schedule. This builder keeps
  * that chain and branches around the encoder:
  *
+ * - **text** — no reference at all: the prompt drives the encoder's own empty
+ *   latent, which the template already hands to the sampler (slot 2). A chosen
+ *   aspect resizes that empty latent to its frame first; `auto` keeps the
+ *   template's square.
  * - **edit** — the source and any wired references go straight to
  *   `TextEncodeQwenImage21`, whose empty latent is what a full-image edit wants.
  * - **outpaint** — `ImagePadForOutpaint` grows the canvas and returns the border
@@ -32,6 +36,7 @@ import {
   outpaintSize,
   qwenWorkingSize,
   randomSeed,
+  textImageSize,
   type ImageEditParams,
 } from '@scenvo/core'
 
@@ -216,7 +221,9 @@ export function buildQwenPrompt(options: QwenBuildOptions): BuiltQwenPrompt {
     if (key.startsWith('images.')) delete encode.inputs[key]
   }
 
-  const accepted = references.slice(0, QWEN_MAX_IMAGES)
+  // Text-to-image draws from the prompt alone, so a wired picture is ignored
+  // rather than smuggled in as a reference it did not ask for.
+  const accepted = params.mode === 'text' ? [] : references.slice(0, QWEN_MAX_IMAGES)
   const loaders: { media: UploadedMedia; source: [string, number] }[] = []
   for (const [index, media] of accepted.entries()) {
     const built = loadMedia(media, referenceNodeId(index))
@@ -226,7 +233,31 @@ export function buildQwenPrompt(options: QwenBuildOptions): BuiltQwenPrompt {
 
   let firstImage: [string, number] | null = null
 
-  if (params.mode === 'outpaint') {
+  if (params.mode === 'text') {
+    // Nothing to attach: the sampler keeps the encoder's empty latent, which is
+    // the only latent the template ever gives it for a full-frame run. A chosen
+    // aspect only resizes that zero latent onto the frame — its 64 channels come
+    // from the encoder, so no stock empty-latent node can stand in for it.
+    const frame = textImageSize(params.resolution, params.aspect)
+    if (frame) {
+      const latent = injected('text_latent')
+      graph[latent] = {
+        class_type: 'LatentUpscale',
+        inputs: {
+          samples: [anchors.encode, 2],
+          upscale_method: 'nearest-exact',
+          // `LatentUpscale` reads its size on the 8px grid the core latents use,
+          // but this VAE compresses 16 pixels into one cell: halving the frame
+          // makes the latent decode back to the requested size instead of 2× it.
+          width: frame.width / 2,
+          height: frame.height / 2,
+          crop: 'disabled',
+        },
+      }
+      graph[anchors.sampler]!.inputs.latent_image = [latent, 0]
+    }
+    firstImage = null
+  } else if (params.mode === 'outpaint') {
     const own = loaders[0]?.source
     if (!own) throw new Error('Outpainting needs a source picture.')
 

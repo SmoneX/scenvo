@@ -9,6 +9,40 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Added
 
+- **Text-to-image is the fifth image workflow.** 文生图 sits beside edit, 扩图,
+  移除 and 重绘 and runs the same Qwen 2.1 Turbo chain, minus the reference: the
+  prompt drives the encoder's own empty latent, which the template already hands
+  to the sampler. It needs no picture in the node and no reference wired in —
+  both are ignored rather than uploaded — and the result still arrives as a new
+  node, so an empty image node becomes a generator in one click. Resolution
+  defaults to a one-megapixel square, since there is no source size to keep.
+- **Image settings moved one level down.** The image workbench now lists its five
+  modes on one row and keeps only the prompt and the mask; 画面比例, 分辨率, 种子
+  and the outpaint border live in a 调参 panel that opens as a second column
+  beside the workbench — top-aligned and one gap to its right, not off at the
+  node's side — with the same type and border sizes as the video node's settings.
+  It flips left only when the canvas pane has no room. The panel no longer spends
+  a third of itself on settings nobody changes between two prompts.
+- **The image prompt references pictures the way the video prompt does.** `@`
+  opens the node's own picture as 图片1 and every wired picture after it, each
+  token carrying a small thumbnail; the strip under the prompt lists the same
+  numbering. The stored prompt keeps the readable `@图片1` token — copy never
+  carries the thumbnail — and submission rewrites it to the `<image1>` name the
+  Qwen template's text encoder expects.
+- **Text-to-image chooses its frame, at the model's own sizes.** 画面比例 offers
+  智能 plus the same eight ratios the video workflow uses, and 1K/2K print the
+  exact pixels of the chosen frame: Qwen-Image-2.1 recommends 2048×2048,
+  2400×1792, 1792×2400, 2528×1696, 1696×2528, 2752×1536 and 1536×2752 at 2K, with
+  the one-megapixel table (1024×1024, 1152×864, …) as the faster tier. 9:16 is
+  864×1536 at 1K and 1536×2752 at 2K. The control appears only in 文生图: every
+  other mode's frame comes from its picture, and resizing those latents would
+  shift the edit. 智能 keeps the encoder's square latent.
+- **The video prompt shows what each token points at.** A `@图片1` in the prompt
+  now carries a small thumbnail of that picture right after the text. The token
+  and its picture behave as one unit — Backspace removes both, the caret cannot
+  land inside — while copy, cut and paste move plain text only: the thumbnail is
+  never written to the clipboard, and the prompt the model receives is the
+  editor's text with no image data in it.
 - **The brand mark opens a project menu.** 新建项目, 导入项目 and 导出项目 sit under
   the logo — the same three actions that were only reachable from the file
   cluster — and it closes on an outside click or Escape. The top bar's own file
@@ -21,10 +55,9 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   opens a workflow panel directly beneath it — closing when another node or the
   same node is clicked — with edit, 扩图 (outpaint), 移除 (remove) and 重绘
   (inpaint) as chips, the inspector mirroring them. The node's own picture is
-  `<image1>` and wired pictures follow as `<image2>`, `<image3>` …; clicking a
-  reference chip drops the token at the caret. Outpainting exposes the four
-  border percents and shows the resulting canvas size, rounded to the 8px grid
-  the graph uses.
+  `@图片1` and wired pictures follow as `@图片2`, `@图片3` …; typing `@` opens
+  the list and drops the token at the caret. Outpainting exposes the four border percents and
+  shows the resulting canvas size, rounded to the 8px grid the graph uses.
   Remove and inpaint paint directly on the picture with a sizeable brush; the
   strokes are saved as a full-resolution white-on-black mask that follows the
   node through save, reload and undo, and is cleared when the node receives a
@@ -78,6 +111,15 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   and queued counts, and GPU and RAM fill percentages sit beside the save state;
   hovering them shows the GB figures. The left rail's hardware tab still carries
   the full detail.
+- **The selection is painted once and follows the picture.** The brush used to
+  appear only in 移除 and 重绘; it now shows in every image mode except 文生图, so
+  a region painted while editing a prompt is still there after switching modes.
+  A selection belongs to the picture it was painted on: an image node with no
+  picture of its own reads the first wired picture's selection and runs on that
+  picture, with the workbench naming the source instead of offering a second
+  brush, so removing or repainting downstream no longer starts from a blank
+  selection. Wired pictures after the first never supply one, and a picture with
+  no selection refuses the run instead of editing the whole frame.
 
 ### Changed
 
@@ -133,6 +175,11 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   nothing to aim at, and drag-and-drop still loads a file anywhere on the card.
   The button keeps `nodrag`, so a press on it that turns into a drag moves the
   node instead of starting a file pick.
+- **Empty cards say less.** The empty image, video and audio states are now just
+  the kind's icon at twice its old size, centred, with 选择文件 underneath. The
+  "drag a file or use the button" lines, the supported-format hints and the
+  video's output-size readout are gone — the button already says what to do, and
+  the card no longer reads as a paragraph.
 - **The node library flyout is half its width.** Palette entries stack in a single
   column inside a 132px sheet instead of a two-column 248px one, so it covers far
   less of the graph while still listing every node type.
@@ -172,6 +219,16 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Fixed
 
+- **Painting on an image actually paints.** The mask canvas was mounted only
+  after the fit had a size, so a freshly loaded picture got a canvas that was
+  still 300×150 and the strokes landed in the wrong place — the brush looked
+  dead. The canvas now mounts with the node and is resized to the picture as
+  soon as its frame is known, so a stroke follows the pointer at any zoom
+  level. The saved mask is also correct for sources larger than the 1600px
+  painting overlay: the flattened strokes are mapped into the picture's own
+  rectangle instead of being drawn at overlay coordinates on a full-size
+  bitmap, and the two axes use their own pixel ratios so a non-square frame no
+  longer skews the stroke.
 - **The image, audio and video cards open from their border too.** A media card
   fills its whole frame, so the only border left was a single pixel and a press
   on it either missed the node or landed on the video. All three cards now test
@@ -666,9 +723,9 @@ running a graph against real models comes next.
   live in the local asset store.
 - No model weights are bundled and no network requests are made by the canvas.
 
-[Unreleased]: https://github.com/scenvo/scenvo/compare/v0.2.0...HEAD
-[0.2.0]: https://github.com/scenvo/scenvo/compare/v0.1.3...v0.2.0
-[0.1.3]: https://github.com/scenvo/scenvo/compare/v0.1.2...v0.1.3
-[0.1.2]: https://github.com/scenvo/scenvo/compare/v0.1.1...v0.1.2
-[0.1.1]: https://github.com/scenvo/scenvo/compare/v0.1.0...v0.1.1
-[0.1.0]: https://github.com/scenvo/scenvo/releases/tag/v0.1.0
+[Unreleased]: https://github.com/SmoneX/scenvo/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/SmoneX/scenvo/compare/v0.1.3...v0.2.0
+[0.1.3]: https://github.com/SmoneX/scenvo/compare/v0.1.2...v0.1.3
+[0.1.2]: https://github.com/SmoneX/scenvo/compare/v0.1.1...v0.1.2
+[0.1.1]: https://github.com/SmoneX/scenvo/compare/v0.1.0...v0.1.1
+[0.1.0]: https://github.com/SmoneX/scenvo/releases/tag/v0.1.0

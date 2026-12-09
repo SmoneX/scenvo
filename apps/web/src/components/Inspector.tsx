@@ -27,6 +27,7 @@ import {
   AUDIO_SPEED_RANGE,
   DURATION_PRESETS,
   IMAGE_MODES,
+  IMAGE_ASPECTS,
   IMAGE_RESOLUTION_PRESETS,
   IMAGE_SOURCE_RESOLUTION,
   LANDSCAPE_RATIOS,
@@ -47,6 +48,7 @@ import {
   randomSeed,
   ratioLabel,
   resolveOutputSize,
+  textImageSize,
 } from '@scenvo/core'
 import type {
   AudioNodeData,
@@ -439,13 +441,14 @@ function ImageParamsPanel({ nodeId, data }: { nodeId: string; data: ImageNodeDat
   const { t } = useI18n()
   const updateImageParams = useCanvasStore((s) => s.updateImageParams)
   const params = normalizeImageParams(data.params)
+  const frame = params.mode === 'text' ? textImageSize(params.resolution, params.aspect) : null
 
   return (
     <div className="mt-2 border-t border-line pt-2">
       <SectionTitle>{t('image.editTitle')}</SectionTitle>
 
       <Field label={t('image.mode')}>
-        <div className="grid grid-cols-4 gap-1">
+        <div className="grid grid-cols-3 gap-1">
           {IMAGE_MODES.map((mode) => (
             <Chip
               key={mode}
@@ -458,14 +461,37 @@ function ImageParamsPanel({ nodeId, data }: { nodeId: string; data: ImageNodeDat
         </div>
       </Field>
 
+      {params.mode === 'text' ? (
+        <Field label={t('image.aspect')}>
+          <div className="grid grid-cols-3 gap-1">
+            {IMAGE_ASPECTS.map((aspect) => (
+              <Chip
+                key={aspect}
+                label={aspect === 'auto' ? t('image.aspectAuto') : ratioLabel(aspect)}
+                active={params.aspect === aspect}
+                onClick={() => updateImageParams(nodeId, { aspect })}
+                tone="image"
+              />
+            ))}
+          </div>
+          {frame ? (
+            <p data-image-frame className="mt-1 text-right text-[10px] tabular-nums text-ink-3">
+              {frame.width} × {frame.height}
+            </p>
+          ) : null}
+        </Field>
+      ) : null}
+
       <Field label={t('image.resolution')}>
-        <div className="grid grid-cols-5 gap-1">
-          <Chip
-            label={t('image.sourceSize')}
-            active={params.resolution === IMAGE_SOURCE_RESOLUTION}
-            onClick={() => updateImageParams(nodeId, { resolution: IMAGE_SOURCE_RESOLUTION })}
-            tone="image"
-          />
+        <div className={`grid gap-1 ${params.mode === 'text' ? 'grid-cols-2' : 'grid-cols-3'}`}>
+          {params.mode === 'text' ? null : (
+            <Chip
+              label={t('image.sourceSize')}
+              active={params.resolution === IMAGE_SOURCE_RESOLUTION}
+              onClick={() => updateImageParams(nodeId, { resolution: IMAGE_SOURCE_RESOLUTION })}
+              tone="image"
+            />
+          )}
           {IMAGE_RESOLUTION_PRESETS.map((preset) => (
             <Chip
               key={preset.value}

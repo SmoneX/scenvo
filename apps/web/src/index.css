@@ -34,7 +34,8 @@
    the muted canvas grey, while hint copy (which uses `ink-3`) keeps its
    quieter tone. Scoped to dark, because the light theme still needs dark text. */
 .dark [data-media-panel],
-.dark [data-video-params-panel] {
+.dark [data-video-params-panel],
+.dark [data-image-params-panel] {
   --ink-1: 255 255 255;
   --ink-2: 255 255 255;
 }

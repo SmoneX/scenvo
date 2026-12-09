@@ -146,6 +146,44 @@ const click = async (x, y, button = 'left') => {
   })
 }
 
+/**
+ * A press, a run of moves and a release — the gesture the brush listens to.
+ *
+ * A synthetic `PointerEvent` dispatched from inside the page is not the same
+ * thing: `setPointerCapture` rejects a pointer id the browser never issued, so
+ * the stroke handler aborts before drawing. Real input is the only way to see
+ * whether painting actually works.
+ */
+const drag = async (from, to) => {
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: from.x, y: from.y })
+  await send('Input.dispatchMouseEvent', {
+    type: 'mousePressed',
+    x: from.x,
+    y: from.y,
+    button: 'left',
+    buttons: 1,
+    clickCount: 1,
+  })
+  for (let step = 1; step <= 10; step += 1) {
+    await send('Input.dispatchMouseEvent', {
+      type: 'mouseMoved',
+      x: from.x + ((to.x - from.x) * step) / 10,
+      y: from.y + ((to.y - from.y) * step) / 10,
+      button: 'left',
+      buttons: 1,
+    })
+    await sleep(16)
+  }
+  await send('Input.dispatchMouseEvent', {
+    type: 'mouseReleased',
+    x: to.x,
+    y: to.y,
+    button: 'left',
+    buttons: 0,
+    clickCount: 1,
+  })
+}
+
 /** Clicks a menu item by its visible label, in the open context menu. */
 const menuClick = (label) => `(() => {
   const menu = document.querySelector('[role="menu"]');
@@ -526,6 +564,111 @@ assert(workbench.hasExpand, 'the image prompt has a fold control')
 assert((workbench.collapsed ?? 999) < 80, `it starts folded (${workbench.collapsed}px)`)
 assert(workbench.expanded === 320, `expanding gives it a paragraph (${workbench.expanded}px)`)
 assert(workbench.restored === workbench.collapsed, 'folding again returns the earlier height')
+
+// ---------------------------------------------------------------------------
+// 3b1. Text-to-image offers a frame, and the square budget follows it
+// ---------------------------------------------------------------------------
+
+// The modes share one row; ratio, budget and seed live one level down, in the
+// settings panel the video node already uses. `auto` has to stay the default,
+// and the size hint has to be the model's own frame: 9:16 is 864×1536 at the
+// 1K budget and 1536×2752 at native 2K, not a generic square redistributed.
+console.log('\nImage aspect')
+const aspect = await evaluate(`(async () => {
+  const panel = [...document.querySelectorAll('[data-media-panel]')].find(
+    (el) => el.dataset.mediaPanel === 'image-edit',
+  );
+  const modeTops = [...(panel?.querySelectorAll('[data-image-mode]') ?? [])].map((el) =>
+    Math.round(el.getBoundingClientRect().top),
+  );
+  panel?.querySelector('[data-image-mode="text"]')?.click();
+  await new Promise((r) => setTimeout(r, 250));
+
+  const inlineSettings =
+    (panel?.querySelectorAll('[data-resolution]').length ?? 0) +
+    (panel?.querySelectorAll('[data-image-aspect]').length ?? 0);
+
+  panel?.querySelector('[data-action="image-params"]')?.click();
+  await new Promise((r) => setTimeout(r, 250));
+
+  const settings = document.querySelector('[data-image-params-panel]');
+  const chips = [...(settings?.querySelectorAll('[data-image-aspect]') ?? [])];
+  const autoPressed = settings
+    ?.querySelector('[data-image-aspect="auto"]')
+    ?.getAttribute('aria-pressed');
+
+  settings?.querySelector('[data-image-aspect="9:16 (Portrait Widescreen)"]')?.click();
+  await new Promise((r) => setTimeout(r, 200));
+  const oneK = settings?.querySelector('[data-image-frame]')?.textContent ?? null;
+
+  settings?.querySelector('[data-resolution="2048"]')?.click();
+  await new Promise((r) => setTimeout(r, 200));
+
+  const node = window.__scenvo.canvas.getState().doc.nodes.find((n) => n.id === '${workbenchId}');
+  // The settings are a second column: same top as the workbench, one panel
+  // gap to its right (or left when the pane has no room).
+  const mainRect = panel?.getBoundingClientRect();
+  const settingsRect = settings?.getBoundingClientRect();
+  const side =
+    mainRect && settingsRect
+      ? settingsRect.left >= mainRect.right - 1
+        ? 'right'
+        : settingsRect.right <= mainRect.left + 1
+          ? 'left'
+          : 'overlap'
+      : null;
+  return {
+    modeRows: new Set(modeTops).size,
+    inlineSettings,
+    count: chips.length,
+    autoPressed,
+    side,
+    aligned:
+      mainRect && settingsRect ? Math.abs(settingsRect.top - mainRect.top) <= 2 : false,
+    stored: node?.data.params?.aspect ?? null,
+    pressed: settings
+      ?.querySelector('[data-image-aspect="9:16 (Portrait Widescreen)"]')
+      ?.getAttribute('aria-pressed') ?? null,
+    frame: settings?.querySelector('[data-image-frame]')?.textContent ?? null,
+    oneK,
+    storedResolution: node?.data.params?.resolution ?? null,
+    sourceHidden: !settings?.querySelector('[data-resolution="source"]'),
+    summary: panel?.querySelector('[data-action="image-params"]')?.textContent ?? null,
+  };
+})()`)
+console.log(`  info  ${JSON.stringify(aspect)}`)
+assert(aspect.modeRows === 1, 'the five modes sit on one row')
+assert(aspect.inlineSettings === 0, 'ratio and budget are not inline any more')
+assert(aspect.side === 'right' || aspect.side === 'left', `the settings sit beside the workbench (${aspect.side})`)
+assert(aspect.aligned, 'and start on the workbench top line')
+assert(aspect.count === 9, `text-to-image lists nine frames (${aspect.count})`)
+assert(aspect.autoPressed === 'true', 'the frame starts at auto')
+assert(aspect.stored === '9:16 (Portrait Widescreen)', `the choice is stored (${aspect.stored})`)
+assert(aspect.pressed === 'true', 'the chosen frame is the pressed one')
+assert(
+  (aspect.oneK ?? '').includes('864') && (aspect.oneK ?? '').includes('1536'),
+  `the 1K frame is the model's own (${aspect.oneK})`,
+)
+assert(
+  (aspect.frame ?? '').includes('1536') && (aspect.frame ?? '').includes('2752'),
+  `the 2K frame is the model's own (${aspect.frame})`,
+)
+assert(aspect.storedResolution === 2048, `the budget is stored (${aspect.storedResolution})`)
+assert(aspect.sourceHidden, 'text-to-image hides the source-size tier')
+assert(
+  (aspect.summary ?? '').includes('9:16') && (aspect.summary ?? '').includes('2K'),
+  `the footer summarises the frame (${aspect.summary})`,
+)
+
+// Back to edit so the rest of the pass sees the default panel.
+await evaluate(`(() => {
+  const panel = [...document.querySelectorAll('[data-media-panel]')].find(
+    (el) => el.dataset.mediaPanel === 'image-edit',
+  );
+  panel?.querySelector('[data-action="image-params"]')?.click();
+  panel?.querySelector('[data-image-mode="edit"]')?.click();
+  return true
+})()`)
 
 // ---------------------------------------------------------------------------
 // 3b2. A press anywhere on an empty card opens the workbench
@@ -1453,11 +1596,18 @@ const mentionSetup = await evaluate(`(async () => {
   const video = store.getState().addNode('video', { x: 700, y: 80 });
   await new Promise((r) => setTimeout(r, 400));
 
+  // One pixel of red: enough for the inline token thumbnail to have something
+  // to load, without putting a file into the project.
+  const preview = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
   const images = [];
   for (let i = 0; i < 4; i += 1) {
     const image = store.getState().addNode('image', { x: 60, y: 80 + i * 150 });
     await new Promise((r) => setTimeout(r, 140));
-    store.getState().applyMedia(image, { width: 1200 + i * 100, height: 800 });
+    store.getState().applyMedia(image, {
+      width: 1200 + i * 100,
+      height: 800,
+      ...(i === 0 ? { previewUrl: preview } : {}),
+    });
     store.getState().connect(image, video, 'out', 'reference');
     images.push(image);
   }
@@ -1508,7 +1658,12 @@ const typeInPrompt = async (text) => {
   await evaluate(`(() => {
     const element = document.querySelector(${JSON.stringify(PROMPT)});
     element.focus();
-    element.setSelectionRange(element.value.length, element.value.length);
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    range.collapse(false);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
     return true;
   })()`)
   await send('Input.insertText', { text })
@@ -1553,11 +1708,49 @@ await click(itemAt.x, itemAt.y)
 await sleep(450)
 const afterInsert = await evaluate(`(() => {
   const element = document.querySelector(${JSON.stringify(PROMPT)});
-  return { value: element.value, listOpen: Boolean(document.querySelector('[data-mention-list]')) };
+  const token = element.querySelector('[data-ref-token="@图片1"]');
+  const store = window.__scenvo.canvas;
+  const video = store.getState().doc.nodes.find((n) => n.id === ${JSON.stringify(mentionSetup.video)});
+  return {
+    value: element.textContent,
+    stored: video.data.prompt,
+    listOpen: Boolean(document.querySelector('[data-mention-list]')),
+    tokenIsAtomic: token?.getAttribute('contenteditable') === 'false',
+    thumb: Boolean(token?.querySelector('img')),
+    thumbSrc: token?.querySelector('img')?.getAttribute('src') ?? null,
+  };
 })()`)
 console.log(`  info  ${JSON.stringify(afterInsert)}`)
 assert(afterInsert.value.includes('@图片1'), `picking an entry inserts its token (${afterInsert.value})`)
 assert(!afterInsert.listOpen, 'picking an entry closes the list')
+assert(afterInsert.tokenIsAtomic, 'the token and its thumbnail behave as one unit')
+assert(afterInsert.thumb, 'the token carries the reference thumbnail inline')
+assert(
+  afterInsert.thumbSrc?.startsWith('data:image/png'),
+  `the thumbnail is the wired picture (${afterInsert.thumbSrc?.slice(0, 24)})`,
+)
+assert(
+  !afterInsert.stored.includes('data:image'),
+  'the stored prompt stays plain text, with no thumbnail data',
+)
+
+// Copying the prompt writes text only: the thumbnail is decoration.
+const copied = await evaluate(`(() => {
+  const element = document.querySelector(${JSON.stringify(PROMPT)});
+  element.focus();
+  const range = document.createRange();
+  range.selectNodeContents(element);
+  const selection = window.getSelection();
+  selection.removeAllRanges();
+  selection.addRange(range);
+  const data = new DataTransfer();
+  element.dispatchEvent(new ClipboardEvent('copy', { clipboardData: data, bubbles: true, cancelable: true }));
+  selection.removeAllRanges();
+  return { plain: data.getData('text/plain'), html: data.getData('text/html') };
+})()`)
+console.log(`  info  ${JSON.stringify({ ...copied, html: copied.html.slice(0, 120) })}`)
+assert(copied.plain.includes('@图片1'), `copy writes the token as text (${copied.plain})`)
+assert(!copied.html.includes('<img'), 'copy leaves the thumbnail out of the clipboard')
 
 // A space in front still works — the old behaviour must not regress.
 await typeInPrompt(' @')
@@ -1580,6 +1773,260 @@ await evaluate(`document.querySelector(${JSON.stringify(PROMPT)}).dispatchEvent(
   new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`)
 await evaluate(`document.querySelector('[data-node-id="${mentionSetup.video}"] [data-action="video-prompt-expand"]').click()`)
 await sleep(500)
+
+// ---------------------------------------------------------------------------
+// 12b. The image prompt speaks the same reference language as the video one
+// ---------------------------------------------------------------------------
+
+// The node's own picture is 图片1, wired pictures follow, and `@` opens them.
+// The stored prompt keeps that readable token; only the copy sent to the
+// workflow is rewritten to `<imageN>` (covered by the core unit tests).
+console.log('\nImage mentions')
+const imageMention = await evaluate(`(async () => {
+  const store = window.__scenvo.canvas;
+  ${clearCanvas}
+  const preview = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  const target = store.getState().addNode('image', { x: 700, y: 80 });
+  await new Promise((r) => setTimeout(r, 300));
+  store.getState().applyMedia(target, { width: 1200, height: 800, previewUrl: preview });
+  const wired = store.getState().addNode('image', { x: 60, y: 80 });
+  await new Promise((r) => setTimeout(r, 300));
+  store.getState().applyMedia(wired, { width: 900, height: 600, previewUrl: preview });
+  store.getState().connect(wired, target, 'out', 'reference');
+  window.__scenvo.ui.getState().flowApi?.fitView({ padding: 0.2, duration: 0 });
+  await new Promise((r) => setTimeout(r, 800));
+
+  document.querySelector('[data-node-id="' + target + '"] [data-action="image-edit"]')?.click();
+  await new Promise((r) => setTimeout(r, 500));
+  return { target, wired };
+})()`)
+
+const imageStrip = await evaluate(`(() => {
+  const node = document.querySelector('[data-node-id="${imageMention.target}"]');
+  const chips = [...node.querySelectorAll('[data-ref-chip]')];
+  return {
+    count: chips.length,
+    labels: chips.map((c) => c.getAttribute('data-ref-chip')),
+    tokens: chips.map((c) => (c.textContent || '').trim()),
+    thumbs: chips.filter((c) => c.querySelector('img')).length,
+  };
+})()`)
+console.log(`  info  ${JSON.stringify(imageStrip)}`)
+assert(imageStrip.count === 2, `the image strip lists its own picture and the wired one (${imageStrip.count})`)
+assert(
+  imageStrip.labels.join(',') === 'image1,image2',
+  `and numbers them for the workflow (${imageStrip.labels.join(',')})`,
+)
+assert(
+  imageStrip.tokens.join(',') === '图片1,图片2',
+  `the chips read like the video node's (${imageStrip.tokens.join(',')})`,
+)
+assert(imageStrip.thumbs === 2, 'both chips carry their picture')
+
+const IMAGE_PROMPT = `[data-node-id="${imageMention.target}"] [data-image-prompt]`
+
+const typeInImagePrompt = async (text) => {
+  const at = await evaluate(`(() => {
+    const element = document.querySelector(${JSON.stringify(IMAGE_PROMPT)});
+    const rect = element.getBoundingClientRect();
+    return { x: Math.round(rect.left + 24), y: Math.round(rect.top + 12) };
+  })()`)
+  await click(at.x, at.y)
+  await sleep(200)
+  await evaluate(`(() => {
+    const element = document.querySelector(${JSON.stringify(IMAGE_PROMPT)});
+    element.focus();
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    range.collapse(false);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    return true;
+  })()`)
+  await send('Input.insertText', { text })
+  await sleep(520)
+}
+
+await typeInImagePrompt('@')
+const imageList = await evaluate(`(() => {
+  const list = document.querySelector('[data-mention-list]');
+  if (!list) return { open: false };
+  return {
+    open: true,
+    items: list.querySelectorAll('[data-mention]').length,
+    picked: [...list.querySelectorAll('[data-mention]')].map((el) => el.getAttribute('data-mention')),
+    portaled: list.closest('[data-node-type]') === null,
+  };
+})()`)
+console.log(`  info  ${JSON.stringify(imageList)}`)
+assert(imageList.open, 'typing @ in the image prompt opens the list')
+assert(imageList.portaled, 'the list is portaled out of the node')
+assert(imageList.items === 2, `both pictures are offered (${imageList.items})`)
+assert(
+  imageList.picked.join(',') === 'image1,image2',
+  `with the workflow's own numbering (${imageList.picked.join(',')})`,
+)
+
+const imageItem = await evaluate(`(() => {
+  const item = document.querySelector('[data-mention-list] [data-mention="image1"]');
+  const rect = item.getBoundingClientRect();
+  return { x: Math.round(rect.left + 12), y: Math.round(rect.top + rect.height / 2) };
+})()`)
+await click(imageItem.x, imageItem.y)
+await sleep(450)
+const imageInsert = await evaluate(`(() => {
+  const element = document.querySelector(${JSON.stringify(IMAGE_PROMPT)});
+  const token = element.querySelector('[data-ref-token="@图片1"]');
+  const store = window.__scenvo.canvas;
+  const node = store.getState().doc.nodes.find((n) => n.id === ${JSON.stringify(imageMention.target)});
+  return {
+    value: element.textContent,
+    stored: node.data.prompt,
+    tokenIsAtomic: token?.getAttribute('contenteditable') === 'false',
+    thumb: Boolean(token?.querySelector('img')),
+    listOpen: Boolean(document.querySelector('[data-mention-list]')),
+  };
+})()`)
+console.log(`  info  ${JSON.stringify(imageInsert)}`)
+assert(imageInsert.value.includes('@图片1'), `picking an entry inserts its token (${imageInsert.value})`)
+assert(imageInsert.tokenIsAtomic, 'the image token behaves as one unit')
+assert(imageInsert.thumb, 'and carries the inline thumbnail')
+assert(!imageInsert.listOpen, 'picking an entry closes the list')
+assert(
+  (imageInsert.stored ?? '').includes('@图片1') && !(imageInsert.stored ?? '').includes('<image1>'),
+  `the stored prompt keeps the readable token (${imageInsert.stored})`,
+)
+
+// ---------------------------------------------------------------------------
+// 12c. A painted selection is available in every mode and follows the wire
+// ---------------------------------------------------------------------------
+
+/**
+ * A mask used to exist only inside the removal and repaint panels, and the
+ * overlay bitmap was sized before the canvas mounted — so every stroke after a
+ * fresh import landed on an HTML default 300×150 bitmap and the saved file could
+ * not line up with the picture. A selection is now painted on any image node and
+ * an empty node inherits the first wired picture's, which is the frame its
+ * masked run edits.
+ */
+console.log('\nImage selection')
+
+const selectionAtStart = await evaluate(`(() => {
+  const panel = document.querySelector('[data-media-panel="image-edit"]');
+  return {
+    open: Boolean(panel),
+    paint: Boolean(panel?.querySelector('[data-action="image-mask-paint"]')),
+    state: panel?.querySelector('[data-mask-state]')?.getAttribute('data-mask-state') ?? null,
+    hint: panel?.innerText.includes('下游节点') ?? false,
+  };
+})()`)
+console.log(`  info  ${JSON.stringify(selectionAtStart)}`)
+assert(selectionAtStart.open, 'the workbench is still open from the prompt check')
+assert(selectionAtStart.paint, 'the edit mode offers a selection, not only remove and repaint')
+assert(selectionAtStart.state === 'empty', 'a fresh picture starts with no selection')
+assert(selectionAtStart.hint, 'and says the selection travels down the wire')
+
+// The brush toggle is a plain button; drive it through its own handler. The
+// workbench hangs below the node and can reach past the bottom of a short
+// headless window, so a pointer click at its coordinates would land on nothing.
+// The stroke below is the part that needs real input.
+await evaluate(`document.querySelector('[data-action="image-mask-paint"]').click()`)
+await sleep(350)
+
+const brushOn = await evaluate(`(() => {
+  const canvas = document.querySelector('[data-node-id="${imageMention.target}"] [data-mask-canvas]');
+  return {
+    pressed: document.querySelector('[data-action="image-mask-paint"]')?.getAttribute('aria-pressed'),
+    paints: canvas ? !canvas.className.includes('pointer-events-none') : false,
+  };
+})()`)
+assert(brushOn.pressed === 'true' && brushOn.paints, 'the brush button arms the overlay')
+
+const maskRect = await evaluate(`document.querySelector('[data-node-id="${imageMention.target}"] [data-mask-canvas]').getBoundingClientRect().toJSON()`)
+await drag(
+  { x: maskRect.left + maskRect.width * 0.3, y: maskRect.top + maskRect.height * 0.4 },
+  { x: maskRect.left + maskRect.width * 0.7, y: maskRect.top + maskRect.height * 0.6 },
+)
+await sleep(450)
+
+const paintedSelection = await evaluate(`(() => {
+  const canvas = document.querySelector('[data-node-id="${imageMention.target}"] [data-mask-canvas]');
+  const panel = document.querySelector('[data-media-panel="image-edit"]');
+  const pixels = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+  let ink = 0;
+  for (let index = 3; index < pixels.length; index += 4) if (pixels[index] > 0) ink += 1;
+  return {
+    bitmap: [canvas.width, canvas.height],
+    cssWidth: Math.round(canvas.clientWidth),
+    ink,
+    state: panel?.querySelector('[data-mask-state]')?.getAttribute('data-mask-state'),
+  };
+})()`)
+console.log(`  info  ${JSON.stringify(paintedSelection)}`)
+assert(
+  paintedSelection.bitmap[0] === 1200 && paintedSelection.bitmap[1] === 800,
+  `the overlay bitmap follows the source, not the HTML default (${paintedSelection.bitmap.join('×')})`,
+)
+assert(paintedSelection.ink > 0, `a real drag paints the overlay (${paintedSelection.ink} pixels)`)
+assert(paintedSelection.state === 'painted', 'the panel reports the selection')
+
+// Closing the workbench is what writes the strokes to the asset store.
+await evaluate(`document.querySelector('[data-media-panel="image-edit"] header button').click()`)
+await sleep(1500)
+const storedMask = await evaluate(`(() => {
+  const node = window.__scenvo.canvas.getState().doc.nodes.find((n) => n.id === ${JSON.stringify(imageMention.target)});
+  return { asset: node?.data.maskAssetId ?? null, preview: Boolean(node?.data.maskPreviewUrl) };
+})()`)
+console.log(`  info  ${JSON.stringify(storedMask)}`)
+assert(storedMask.asset, 'closing the workbench stores the selection')
+assert(storedMask.preview, 'and keeps a preview for the overlay')
+
+// An empty node draws its reference picture from the wire, so the first wired
+// picture's selection is the one that lines up with what a masked run edits.
+const downstream = await evaluate(`(async () => {
+  const store = window.__scenvo.canvas;
+  const id = store.getState().addNode('image', { x: 60, y: 820 });
+  await new Promise((r) => setTimeout(r, 400));
+  document.querySelector('[data-node-id="' + id + '"] [data-action="image-edit"]')?.click();
+  await new Promise((r) => setTimeout(r, 400));
+  document.querySelector('[data-media-panel="image-edit"] [data-image-mode="inpaint"]')?.click();
+  await new Promise((r) => setTimeout(r, 400));
+  const panel = document.querySelector('[data-media-panel="image-edit"]');
+  return {
+    id,
+    upstream: panel?.querySelector('[data-selection-upstream]')?.textContent ?? null,
+    state: panel?.querySelector('[data-mask-state]')?.getAttribute('data-mask-state'),
+    paint: Boolean(panel?.querySelector('[data-action="image-mask-paint"]')),
+    disabled: panel?.querySelector('[data-action="image-generate"]')?.disabled ?? null,
+    needSource: panel?.innerText.includes('载入或连接一张图片') ?? false,
+  };
+})()`)
+console.log(`  info  ${JSON.stringify(downstream)}`)
+assert(!downstream.upstream && !downstream.paint, 'an empty node has nothing to paint and no upstream selection yet')
+assert(downstream.needSource, 'it asks for a picture to be loaded or wired in')
+assert(downstream.disabled === true, 'and cannot run without one')
+
+const inherited = await evaluate(`(async () => {
+  const store = window.__scenvo.canvas;
+  store.getState().connect(${JSON.stringify(imageMention.target)}, ${JSON.stringify(downstream.id)}, 'out', 'reference');
+  await new Promise((r) => setTimeout(r, 700));
+  const panel = document.querySelector('[data-media-panel="image-edit"]');
+  return {
+    upstream: panel?.querySelector('[data-selection-upstream]')?.textContent ?? null,
+    state: panel?.querySelector('[data-mask-state]')?.getAttribute('data-mask-state'),
+    paint: Boolean(panel?.querySelector('[data-action="image-mask-paint"]')),
+    disabled: panel?.querySelector('[data-action="image-generate"]')?.disabled ?? null,
+  };
+})()`)
+console.log(`  info  ${JSON.stringify(inherited)}`)
+assert(
+  (inherited.upstream ?? '').includes('图片1'),
+  `wiring the painted picture hands the selection down (${inherited.upstream})`,
+)
+assert(inherited.state === 'painted', 'the downstream node reads it as ready')
+assert(!inherited.paint, 'and leaves painting to the node that owns the strokes')
+assert(inherited.disabled === false, 'so the masked run is available')
 
 // ---------------------------------------------------------------------------
 // 13. Image nodes take the picture's shape

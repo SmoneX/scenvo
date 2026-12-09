@@ -211,7 +211,7 @@ const EDGE_KEY_ORDER = ['id', 'source', 'target', 'sourceHandle', 'targetHandle'
 
 const PARAM_KEY_ORDER: Record<string, string[]> = {
   video: ['aspectRatio', 'megapixels', 'duration', 'steps', 'seed'],
-  image: ['resolution', 'seed'],
+  image: ['mode', 'aspect', 'resolution', 'seed', 'pad'],
   audio: ['language', 'durationFactor', 'emotion', 'emotionStrength', 'seed'],
 }
 

@@ -24,11 +24,9 @@
 import type { NodeProps } from '@xyflow/react'
 import {
   ChevronDown,
-  ChevronsUpDown,
   Clapperboard,
   Film,
   Loader2,
-  Maximize2,
   RotateCw,
   SlidersHorizontal,
   Volume2,
@@ -36,7 +34,6 @@ import {
   Wand2,
 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
-import { createPortal } from 'react-dom'
 
 import {
   DURATION_PRESETS,
@@ -61,9 +58,10 @@ import {
 } from '@scenvo/core'
 
 import { NodeShell, useStoreNode } from './NodeShell'
-import { EmptyPickButton, FloatingPanel, JobStrip, RefThumb, ReferenceStrip } from './MediaChrome'
+import { EmptyPickButton, FloatingPanel, JobStrip, ReferenceStrip } from './MediaChrome'
+import { PromptField } from './PromptField'
 import { useMediaImport } from '@/hooks/useMediaImport'
-import { collectReferences, type NodeReference } from '@/lib/references'
+import { collectReferences } from '@/lib/references'
 import { formatDuration } from '@/lib/media'
 import { useComfyStore } from '@/providers/comfy/comfyStore'
 import { cancelGeneration, submitGeneration } from '@/providers/comfy/runtime'
@@ -134,7 +132,7 @@ export function VideoNode(props: NodeProps) {
     // card background and the header toggle the panel.
     if (
       target.closest(
-        'button, a, input, textarea, select, video, [role="slider"], [data-media-panel], [data-video-params-panel]',
+        'button, a, input, textarea, select, video, [role="slider"], [contenteditable="true"], [data-media-panel], [data-video-params-panel]',
       )
     ) {
       return
@@ -185,13 +183,11 @@ export function VideoNode(props: NodeProps) {
     [doc, node, props.id, locale],
   )
 
+  // An empty card carries nothing but its icon and the pick button, so the
+  // output-size summary waits inside the settings panel, not under the caption.
   const metaParts: string[] = []
   if (hasVideo && data.duration) metaParts.push(formatDuration(data.duration))
   if (hasVideo && data.width && data.height) metaParts.push(`${data.width}×${data.height}`)
-  if (!hasVideo) {
-    metaParts.push(`${ratioLabel(params.aspectRatio)} · ${output.width}×${output.height}`)
-    metaParts.push(`${params.duration}s · ${params.steps} ${t('video.stepsShort')}`)
-  }
   const meta = metaParts.join(' · ')
 
   /**
@@ -369,6 +365,12 @@ export function VideoNode(props: NodeProps) {
               }
             >
               <PromptField
+                kind="video"
+                label={t('video.promptLabel')}
+                ariaLabel={t('video.promptLabel')}
+                placeholder={
+                  references.length > 0 ? t('video.promptWithRefs') : t('video.promptPlaceholder')
+                }
                 value={data.prompt ?? ''}
                 references={references}
                 expanded={promptExpanded}
@@ -444,21 +446,13 @@ export function VideoNode(props: NodeProps) {
                 background: 'rgba(127,127,127,.06)',
               }}
             >
-              <div className="flex flex-col items-center gap-0.5 text-center">
+              <div className="flex flex-col items-center gap-2 text-center">
                 {busy ? (
-                  <Loader2 size={16} className="animate-spin text-kind-video" />
+                  <Loader2 size={32} className="animate-spin text-kind-video" />
                 ) : (
-                  <Clapperboard size={16} className="text-ink-3" />
+                  <Clapperboard size={32} className="text-ink-3" />
                 )}
-                <span className="text-[10px] tabular-nums text-ink-3">
-                  {output.width}×{output.height}
-                </span>
                 <EmptyPickButton onClick={() => void media.browse()} />
-                {/* A hint, not a control: the whole empty surface opens the
-                    workbench, and a drag starting here still moves the node. */}
-                <span className="rounded px-1 text-[10px] text-ink-3">
-                  {t('video.dropOrPick')}
-                </span>
               </div>
             </div>
           </div>
@@ -466,286 +460,6 @@ export function VideoNode(props: NodeProps) {
       </div>
     </NodeShell>
   )
-}
-
-/**
- * The `@` query the caret is inside, if any.
- *
- * Only the character immediately before the `@` is consulted, and it is not
- * consulted at all: the query opens after a space, after a comma, and directly
- * after a Chinese character. Requiring whitespace made `一只猫@` — the way people
- * actually type in Chinese, where a space costs a mode switch — silently do
- * nothing.
- */
-function mentionAtCaret(before: string): { start: number; query: string } | null {
-  const at = before.lastIndexOf('@')
-  if (at < 0) return null
-
-  const query = before.slice(at + 1)
-  // A second `@`, a space or a newline ends the query: one token is being typed.
-  if (/[\s@]/.test(query)) return null
-
-  return { start: at, query }
-}
-
-/**
- * Prompt box with `@` completion and a height that follows its content.
- *
- * A fixed two-line box forces a scrollbar on the very prompts these models
- * reward — a shot, a camera move, a sound clause, then references. Growing up to
- * a cap keeps a long prompt readable without letting one panel swallow the
- * screen; the expand control raises that cap, for the times a prompt is a
- * paragraph and not a line.
- */
-function PromptField({
-  value,
-  references,
-  expanded,
-  onToggleExpanded,
-  onChange,
-}: {
-  value: string
-  references: NodeReference[]
-  expanded: boolean
-  onToggleExpanded: () => void
-  onChange: (value: string) => void
-}) {
-  const { t } = useI18n()
-  const area = useRef<HTMLTextAreaElement | null>(null)
-  const [mention, setMention] = useState<{ start: number; query: string } | null>(null)
-  const [active, setActive] = useState(0)
-  const [anchor, setAnchor] = useState<MentionAnchor | null>(null)
-
-  // Collapsed the box follows its content up to 168px (about nine lines) and
-  // then scrolls. Expanded it takes a fixed paragraph height, whether or not the
-  // text already fills it — that is the room the button is asking for.
-  useEffect(() => {
-    const element = area.current
-    if (!element) return
-
-    if (expanded) {
-      element.style.height = '320px'
-      return
-    }
-
-    element.style.height = '0px'
-    element.style.height = `${Math.min(168, Math.max(46, element.scrollHeight))}px`
-  }, [value, expanded])
-
-  /**
-   * Places the suggestion list in viewport coordinates.
-   *
-   * The list is rendered through a portal, so it is not clipped by the node's
-   * `overflow-hidden` box and not scaled by the canvas transform. That clipping
-   * was the whole bug: the prompt sits at the bottom of a video node, so a list
-   * anchored under it fell outside the node and its lower half simply vanished —
-   * and expanding the prompt pushed it further out of reach instead of giving it
-   * more room.
-   *
-   * Placement flips above the field when there is no usable space below, and the
-   * height is capped to whatever room exists so the list can always be scrolled
-   * to its end rather than being cut off.
-   */
-  useEffect(() => {
-    if (!mention) {
-      setAnchor(null)
-      return
-    }
-
-    const measure = () => {
-      const element = area.current
-      if (!element) return
-      const rect = element.getBoundingClientRect()
-      const width = Math.min(Math.max(rect.width, 236), window.innerWidth - 16)
-      const left = Math.min(Math.max(rect.left, 8), window.innerWidth - width - 8)
-      const below = window.innerHeight - rect.bottom - GAP - 8
-      const above = rect.top - GAP - 8
-      // Below the field by default — that is where the eye already is — unless
-      // there is not enough room for even a couple of rows.
-      const placement: 'below' | 'above' = below >= MIN_LIST_ROOM || below >= above ? 'below' : 'above'
-      const space = placement === 'below' ? below : above
-
-      setAnchor({
-        left,
-        width,
-        placement,
-        maxHeight: Math.max(MIN_LIST_ROOM, Math.min(MAX_LIST_HEIGHT, space)),
-        top: placement === 'below' ? rect.bottom + GAP : undefined,
-        bottom: placement === 'above' ? window.innerHeight - rect.top + GAP : undefined,
-      })
-    }
-
-    measure()
-    window.addEventListener('resize', measure)
-    // Capture phase: the canvas scrolls its own pane, and a bubbling listener
-    // would never hear about it. `wheel` is there for zooming: the list is
-    // positioned in viewport coordinates, so a zoom that is not followed by a
-    // re-measure leaves it floating away from the field it belongs to.
-    window.addEventListener('scroll', measure, true)
-    window.addEventListener('wheel', measure, true)
-    return () => {
-      window.removeEventListener('resize', measure)
-      window.removeEventListener('scroll', measure, true)
-      window.removeEventListener('wheel', measure, true)
-    }
-  }, [mention])
-
-  const matches = useMemo(() => {
-    if (!mention) return []
-    const query = mention.query.toLowerCase()
-    if (!query) return references
-    return references.filter(
-      (ref) => ref.token.toLowerCase().includes(query) || ref.label.toLowerCase().includes(query),
-    )
-  }, [mention, references])
-
-  const insert = (ref: NodeReference) => {
-    const start = mention?.start ?? value.length
-    const element = area.current
-    const caret = element?.selectionStart ?? value.length
-    const next = `${value.slice(0, start)}${ref.token} ${value.slice(Math.max(caret, start))}`
-    onChange(next)
-    setMention(null)
-
-    const position = start + ref.token.length + 1
-    requestAnimationFrame(() => {
-      element?.focus()
-      element?.setSelectionRange(position, position)
-    })
-  }
-
-  const handleChange = (event: React.ChangeEvent<HTMLTextAreaElement>) => {
-    const next = event.target.value
-    onChange(next)
-
-    const caret = event.target.selectionStart ?? next.length
-    setActive(0)
-    setMention(mentionAtCaret(next.slice(0, caret)))
-  }
-
-  return (
-    <div className="relative">
-      <div className="mb-1 flex shrink-0 items-center justify-between">
-        <span className="text-[9px] uppercase tracking-wider text-ink-3">
-          {t('video.promptLabel')}
-        </span>
-        <button
-          type="button"
-          data-action="video-prompt-expand"
-          aria-expanded={expanded}
-          className="nodrag flex h-4 items-center gap-0.5 rounded px-1 text-[9px] text-ink-3
-            transition-colors hover:bg-surface-2 hover:text-ink-1"
-          onClick={onToggleExpanded}
-          title={expanded ? t('video.promptCollapse') : t('video.promptExpand')}
-        >
-          {expanded ? <ChevronsUpDown size={10} /> : <Maximize2 size={10} />}
-          {expanded ? t('video.promptCollapse') : t('video.promptExpand')}
-        </button>
-      </div>
-      <textarea
-        ref={area}
-        data-video-prompt
-        rows={2}
-        className={`nodrag nowheel w-full resize-none rounded border border-line
-          bg-surface-2/40 px-2 py-1 text-[11px] leading-snug text-ink-1 outline-none
-          placeholder:text-ink-3 focus:border-kind-video/70`}
-        value={value}
-        placeholder={
-          references.length > 0 ? t('video.promptWithRefs') : t('video.promptPlaceholder')
-        }
-        spellCheck={false}
-        onChange={handleChange}
-        onKeyDown={(event) => {
-          event.stopPropagation()
-          if (!mention) return
-          if (event.key === 'Escape') {
-            event.preventDefault()
-            setMention(null)
-            return
-          }
-          if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-            event.preventDefault()
-            if (matches.length === 0) return
-            const delta = event.key === 'ArrowDown' ? 1 : -1
-            setActive((current) => (current + delta + matches.length) % matches.length)
-            return
-          }
-          if (event.key === 'Enter' || event.key === 'Tab') {
-            const target = matches[active]
-            if (!target) return
-            event.preventDefault()
-            insert(target)
-          }
-        }}
-      />
-
-      {mention && matches.length > 0 && anchor
-        ? createPortal(
-            <ul
-              data-mention-list
-              data-mention-placement={anchor.placement}
-              className="fixed z-[80] grid gap-0.5 overflow-y-auto overscroll-contain rounded
-                border border-line bg-surface-1 p-1 shadow-float"
-              style={{
-                left: anchor.left,
-                width: anchor.width,
-                top: anchor.top,
-                bottom: anchor.bottom,
-                maxHeight: anchor.maxHeight,
-                // Several chips per row. A single column of full-width rows made
-                // a four-item list taller than the space it had, which is what
-                // turned a short menu into a scroll box.
-                gridTemplateColumns: 'repeat(auto-fill, minmax(104px, 1fr))',
-                alignContent: 'start',
-              }}
-            >
-              {matches.map((ref, index) => (
-                <li key={`${ref.nodeId}-${ref.token}`} className="min-w-0">
-                  <button
-                    type="button"
-                    data-mention={`${ref.kind}${ref.index}`}
-                    title={`${ref.token} · ${ref.title}`}
-                    className={`flex w-full min-w-0 items-center gap-1 rounded px-1 py-0.5 text-left
-                      transition-colors ${index === active ? 'bg-kind-video/15' : 'hover:bg-surface-2'}`}
-                    // Pointer down, not click: blurring the textarea first would
-                    // close the list before the click ever lands.
-                    onPointerDown={(event) => {
-                      event.preventDefault()
-                      event.stopPropagation()
-                      insert(ref)
-                    }}
-                  >
-                    <RefThumb reference={ref} size={18} />
-                    <span className="min-w-0 flex-1 truncate text-[10.5px] text-ink-1">
-                      {ref.token}
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ul>,
-            document.body,
-          )
-        : null}
-    </div>
-  )
-}
-
-/** Space between the prompt field and its suggestion list. */
-const GAP = 4
-
-/** Enough of the list to show two rows; below this it flips above the field. */
-const MIN_LIST_ROOM = 96
-
-/** Past this the list scrolls: a reference menu is not a document. */
-const MAX_LIST_HEIGHT = 248
-
-interface MentionAnchor {
-  left: number
-  width: number
-  placement: 'below' | 'above'
-  maxHeight: number
-  top?: number
-  bottom?: number
 }
 
 /**

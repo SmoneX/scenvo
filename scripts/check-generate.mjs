@@ -143,9 +143,9 @@ await sleep(300)
 const promptText = 'A paper boat drifting down a rain-filled gutter at dusk, slow push in'
 await evaluate(`(() => {
   const area = document.querySelector('[data-video-prompt]');
-  const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set;
-  setter.call(area, ${JSON.stringify(promptText)});
-  area.dispatchEvent(new Event('input', { bubbles: true }));
+  area.focus();
+  area.textContent = ${JSON.stringify(promptText)};
+  area.dispatchEvent(new InputEvent('input', { bubbles: true }));
   return true;
 })()`)
 await sleep(600)

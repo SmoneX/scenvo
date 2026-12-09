@@ -21,6 +21,7 @@
  */
 
 import {
+  imageWorkflowPrompt,
   normalizeAudioParams,
   normalizeImageParams,
   normalizeParams,
@@ -39,6 +40,7 @@ import { useUiStore } from '@/store/uiStore'
 import { getAsset } from '@/lib/db'
 import { importFile, type ImportedMedia } from '@/lib/media'
 import { collectReferences } from '@/lib/references'
+import { resolveImageMaskSelection } from '@/lib/selection'
 
 import type { ApiGraph, UploadedMedia } from './apiGraph'
 import {
@@ -643,6 +645,7 @@ function imagePrompt(mode: ImageMode, detail: string): string {
 }
 
 const IMAGE_FILE_PREFIX: Record<ImageMode, string> = {
+  text: 'Scenvo/QwenText',
   edit: 'Scenvo/QwenEdit',
   outpaint: 'Scenvo/QwenOutpaint',
   remove: 'Scenvo/QwenRemove',
@@ -650,12 +653,16 @@ const IMAGE_FILE_PREFIX: Record<ImageMode, string> = {
 }
 
 /**
- * Queues one of the four Qwen turbo workflows.
+ * Queues one of the five Qwen turbo workflows.
  *
  * The node's own picture is the first reference — that is what `<image1>` means
  * in the prompt — and the images wired into it follow as `<image2>`, `<image3>`,
- * … The result arrives as a *new* node so an edit never destroys its source.
- * Masked modes additionally upload the painted mask; outpainting needs no mask
+ * … An empty node has no own picture, so the first wired image takes that role.
+ * Text-to-image is the exception: the prompt is the whole input, so neither the
+ * node's picture nor anything wired into it is sent. The result arrives as a
+ * *new* node so an edit never destroys its source. Masked modes additionally
+ * upload the painted selection of the picture being edited — its own, or the
+ * first wired picture's when the node is empty; outpainting needs no mask
  * because the padding node makes one from the border it adds.
  */
 async function submitImage(
@@ -666,17 +673,28 @@ async function submitImage(
   const mode = params.mode
   const typed = node.data.prompt?.trim() ?? ''
   const wired = wiredPromptText(doc, node.id)
-  const prompt = imagePrompt(mode, typed || wired)
+  // The workbench writes `@图片1`; the template's text encoder wants
+  // `<image1>`. Rewriting here keeps the saved prompt readable and every
+  // regeneration consistent with what was queued.
+  const prompt = imagePrompt(mode, imageWorkflowPrompt(typed || wired))
 
-  if ((mode === 'edit' || mode === 'inpaint') && !prompt) {
+  if ((mode === 'text' || mode === 'edit' || mode === 'inpaint') && !prompt) {
     return fail(
       'empty-prompt',
-      mode === 'inpaint' ? 'Describe what should appear in the mask.' : 'Describe the edit first.',
+      mode === 'inpaint'
+        ? 'Describe what should appear in the mask.'
+        : mode === 'text'
+          ? 'Describe the picture first.'
+          : 'Describe the edit first.',
     )
   }
 
   const own = Boolean((node.data as { assetId?: string }).assetId)
-  if (mode !== 'edit' && !own) {
+  const wiredImages = mode === 'text' ? [] : referencedNodes(doc, node.id, ['image'])
+  if (mode === 'outpaint' && !own) {
+    return fail('no-source', 'Load a picture into this node first.')
+  }
+  if ((mode === 'remove' || mode === 'inpaint') && !own && wiredImages.length === 0) {
     return fail('no-source', 'Load a picture into this node first.')
   }
 
@@ -690,33 +708,44 @@ async function submitImage(
     return fail('no-pad', 'Choose how much to extend on at least one side.')
   }
 
-  const maskAssetId = node.data.maskAssetId
-  if ((mode === 'remove' || mode === 'inpaint') && !maskAssetId) {
+  // The selection is the mask painted on the picture this run edits: this
+  // node's own, or the first wired picture's when the node is empty and that
+  // picture is the base the masked branch would work on.
+  const selection = resolveImageMaskSelection(doc, node.id)
+  if ((mode === 'remove' || mode === 'inpaint') && !selection) {
     return fail('no-mask', 'Paint the area to change first.')
   }
 
   const down = offline()
   if (down) return down
 
-  const ownMedia = own ? await uploadAll([node]) : { ok: true as const, media: [] }
-  if (!ownMedia.ok) return fail('upload', ownMedia.message)
-
-  const uploads = await uploadAll(referencedNodes(doc, node.id, ['image']))
+  const imageNodes = [...(own ? [node] : []), ...wiredImages]
+  const uploads =
+    mode === 'text'
+      ? { ok: true as const, media: [] as UploadedMedia[] }
+      : await uploadAll(imageNodes)
   if (!uploads.ok) return fail('upload', uploads.message)
 
-  const references = [...ownMedia.media, ...uploads.media]
-  if (references.length === 0) {
+  const references = uploads.media
+  if (mode !== 'text' && references.length === 0) {
     return fail('no-source', 'Load a picture into this node, or wire one in.')
   }
 
   let mask: UploadedMedia | undefined
-  if ((mode === 'remove' || mode === 'inpaint') && maskAssetId) {
+  if ((mode === 'remove' || mode === 'inpaint') && selection) {
     try {
-      mask = await uploadMask(maskAssetId)
+      mask = await uploadMask(selection.maskAssetId)
     } catch (error) {
       return fail('upload', error instanceof Error ? error.message : 'Could not upload the mask.')
     }
   }
+
+  // Working size and the restore composite follow the picture the mask belongs
+  // to, which an empty node inherits from its first wired image.
+  const selectionSource = selection?.upstream
+    ? doc.nodes.find((entry) => entry.id === selection.nodeId)
+    : undefined
+  const sizeData = (selectionSource ?? node).data as { width?: number; height?: number }
 
   const built = buildQwenPrompt({
     prompt,
@@ -724,8 +753,8 @@ async function submitImage(
     references,
     mask,
     sourceSize:
-      node.data.width && node.data.height
-        ? { width: node.data.width, height: node.data.height }
+      sizeData.width && sizeData.height
+        ? { width: sizeData.width, height: sizeData.height }
         : undefined,
     filenamePrefix: IMAGE_FILE_PREFIX[mode],
   })

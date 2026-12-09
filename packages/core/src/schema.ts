@@ -62,8 +62,21 @@ const generationJobSchema = z.object({
   message: z.string().optional(),
 })
 
+const ASPECT_RATIOS = [
+  '1:1 (Square)',
+  '2:3 (Portrait Photo)',
+  '3:2 (Photo)',
+  '3:4 (Portrait Standard)',
+  '4:3 (Standard)',
+  '9:16 (Portrait Widescreen)',
+  '16:9 (Widescreen)',
+  '21:9 (Ultrawide)',
+] as const
+
 const imageParamsSchema = z.object({
-  mode: z.enum(['edit', 'outpaint', 'remove', 'inpaint']).optional(),
+  mode: z.enum(['text', 'edit', 'outpaint', 'remove', 'inpaint']).optional(),
+  // `auto` keeps the square latent; the other modes ignore this field.
+  aspect: z.enum(['auto', ...ASPECT_RATIOS] as const).optional(),
   // 0 is TextEncodeQwenImage21's "keep the source size" sentinel.
   resolution: z.number().int().min(0).max(4096).optional(),
   seed: z.number().int().nonnegative().nullable().optional(),
@@ -124,17 +137,6 @@ const imageDataSchema = z.object({
   maskPreviewUrl: z.string().optional(),
   job: generationJobSchema.optional(),
 })
-
-const ASPECT_RATIOS = [
-  '1:1 (Square)',
-  '2:3 (Portrait Photo)',
-  '3:2 (Photo)',
-  '3:4 (Portrait Standard)',
-  '4:3 (Standard)',
-  '9:16 (Portrait Widescreen)',
-  '16:9 (Widescreen)',
-  '21:9 (Ultrawide)',
-] as const
 
 /**
  * Generation parameters.

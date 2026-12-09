@@ -205,9 +205,9 @@ const growth = await evaluate(`(() => {
   const area = node.querySelector('[data-video-prompt]');
   const before = area.getBoundingClientRect().height;
   const long = 'A paper boat drifting down a rain-filled gutter at dusk, '.repeat(6);
-  const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set;
-  setter.call(area, long);
-  area.dispatchEvent(new Event('input', { bubbles: true }));
+  area.focus();
+  area.textContent = long;
+  area.dispatchEvent(new InputEvent('input', { bubbles: true }));
   return before;
 })()`)
 await sleep(500)

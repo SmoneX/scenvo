@@ -496,13 +496,11 @@ export function AudioNode(props: NodeProps) {
             gap-1.5 rounded-md text-center transition-colors hover:bg-surface-2/40"
         >
           {media.busy ? (
-            <Loader2 size={16} className="animate-spin text-kind-audio" />
+            <Loader2 size={32} className="animate-spin text-kind-audio" />
           ) : (
-            <Music size={16} className="text-ink-3" />
+            <Music size={32} className="text-ink-3" />
           )}
-          <span className="text-[11.5px] text-ink-2">{t('node.audio.empty')}</span>
           <EmptyPickButton onClick={() => void media.browse()} />
-          <span className="text-2xs text-ink-3">{t('node.audio.emptyHint')}</span>
         </div>
       )}
     </NodeShell>

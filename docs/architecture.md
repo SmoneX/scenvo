@@ -357,6 +357,31 @@ recent history, and prompts not owned by this document, this session, or the
 local task list are shown as external. Another client's finished output is
 displayed but never imported here.
 
+### 16. The prompt is text, and its thumbnails are decoration
+
+A textarea cannot show a picture inline, and a transparent overlay cannot keep a
+caret aligned with a line that contains images. The video prompt is therefore a
+`contenteditable` editor whose tokens are atomic spans — `contentEditable=false`,
+the token text plus a small `<img>`. The caret and Backspace treat the pair as
+one character; nothing can land between the token and its picture.
+
+What matters is that the picture never becomes input:
+
+- **Serialisation is `textContent`**, which ignores images by construction. The
+  value handed to the store and to generation is exactly the prompt text.
+- **Copy and cut are intercepted.** The clipboard gets `text/plain` (and an
+  escaped `text/html`) from the range's text, so the thumbnail is never written
+  out, even when the whole prompt is copied.
+- **Paste is plain-text only**, and Enter inserts a `\n` text node instead of the
+  `<div>`/`<br>` the browser would otherwise add, because `textContent` would
+  silently drop those line breaks.
+- **The editor is uncontrolled while typing.** A render from props replaces the
+  DOM, so it runs only for external edits (undo, reload, a mention insertion) or
+  a changed reference set, never on the echo of the user's own keystrokes.
+
+Tokens for references that no longer exist render as plain text; the prompt is
+not rewritten behind the user's back.
+
 ## React Flow integration
 
 The adapter (`Canvas.tsx`) converts between the document and React Flow's node
