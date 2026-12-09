@@ -6,16 +6,19 @@
  *
  * Presses Generate on a video node and waits for ComfyUI to finish, then checks
  * that the mp4 came back into the local asset store and attached to the node.
- * This is the only test that can prove the workflow template, the upload path,
+ * This is the only test that can prove the imported workflow, the upload path,
  * the queue call, the websocket progress and the result download all agree.
+ *
+ * Point it at an API-format video workflow with SCENVO_VIDEO_WORKFLOW; Scenvo
+ * ships none, and the graph may name models only this machine has.
  *
  * It uses the cheapest settings that still exercise every branch — 3s, 0.4MP,
  * 4 steps — because the point is correctness, not quality.
  */
 import { spawn } from 'node:child_process'
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 /** Screenshots land beside the repository root, wherever it is checked out. */
@@ -25,6 +28,28 @@ const SHOTS = join(ROOT, '.screenshots')
 const PORT = 9771
 const COMFY = process.env.SCENVO_COMFY_URL ?? 'http://127.0.0.1:8188'
 const BUDGET_MS = Number(process.env.SCENVO_GEN_BUDGET_MS ?? 12 * 60 * 1000)
+const WORKFLOW_PATH = process.env.SCENVO_VIDEO_WORKFLOW
+
+if (!WORKFLOW_PATH) {
+  console.error('Set SCENVO_VIDEO_WORKFLOW to an API-format video workflow JSON.')
+  process.exit(1)
+}
+
+let workflowGraph
+try {
+  workflowGraph = JSON.parse(readFileSync(WORKFLOW_PATH, 'utf8'))
+} catch (error) {
+  console.error(`Could not read ${WORKFLOW_PATH}: ${error.message}`)
+  process.exit(1)
+}
+
+const workflowStorage = JSON.stringify({
+  video: {
+    graph: workflowGraph,
+    fileName: basename(WORKFLOW_PATH),
+    importedAt: Date.now(),
+  },
+})
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 const profile = mkdtempSync(join(tmpdir(), 'scenvo-gen-'))
@@ -109,6 +134,9 @@ await send('Runtime.enable')
 await send('Page.navigate', { url: 'http://127.0.0.1:5600/' })
 await sleep(3500)
 await evaluate(`indexedDB.deleteDatabase('scenvo');localStorage.clear();`)
+await evaluate(
+  `localStorage.setItem('scenvo.comfy.workflows.v1', ${JSON.stringify(workflowStorage)})`,
+)
 await send('Page.reload', {})
 await sleep(3200)
 

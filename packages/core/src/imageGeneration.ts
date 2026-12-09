@@ -11,7 +11,7 @@
  * every branch.
  *
  * Text-to-image is the one branch with no reference: the prompt alone drives the
- * encoder's empty latent, which the template already wires into the sampler.
+ * encoder's empty latent, which the workflow already wires into the sampler.
  *
  * `resolution` is the square-equivalent pixel budget the reference is scaled to.
  * Zero keeps the source size, which is what an edit that must not resample
@@ -227,7 +227,7 @@ export function textImageSize(
  * Rewrites the prompt's reference tokens into the workflow's `<imageN>` form.
  *
  * The workbench writes `@图片1` like every other node, thumbnail included, and
- * the Qwen template's text encoder addresses its image loaders as `<image1>`.
+ * the Qwen workflow's text encoder addresses its image loaders as `<image1>`.
  * The stored prompt keeps the readable token; only the copy handed to ComfyUI
  * is rewritten. Both locales' tokens are accepted, because a project can be
  * edited in either.

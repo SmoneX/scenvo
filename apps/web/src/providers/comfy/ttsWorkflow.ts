@@ -4,9 +4,9 @@
  *
  * Builds a ComfyUI prompt for IndexTTS 2.5 voice synthesis.
  *
- * The workflow is one node plus an output, so unlike H3 there is no chain to
- * preserve: the template records the model wiring, and Scenvo fills in text,
- * language, speed, emotion and the voice reference.
+ * The imported workflow is one node plus an output, so unlike H3 there is no
+ * chain to preserve: the graph records the model wiring, and Scenvo fills in
+ * text, language, speed, emotion and the voice reference.
  */
 
 import { randomSeed, ttsEmotionVector, type AudioGenerationParams } from '@scenvo/core'
@@ -18,8 +18,6 @@ import {
   type ApiGraph,
   type UploadedMedia,
 } from './apiGraph'
-
-import template from './workflows/indextts-2.5.api.json'
 
 export interface TtsBuildOptions {
   text: string
@@ -42,19 +40,19 @@ export interface BuiltTtsPrompt {
 
 export function resolveTtsAnchors(graph: ApiGraph): TtsAnchors {
   const tts = findOne(graph, 'IndexTTS2_5Node')
-  if (!tts) throw new Error('The TTS template has no IndexTTS2_5Node.')
+  if (!tts) throw new Error('The audio workflow has no IndexTTS2_5Node.')
 
   // `SaveAudio` (FLAC) is the older official saver; accepted so a re-exported
   // workflow that still uses it keeps working.
   const output = findOne(graph, 'SaveAudioMP3') ?? findOne(graph, 'SaveAudio')
-  if (!output) throw new Error('The TTS template has no audio output node.')
+  if (!output) throw new Error('The audio workflow has no audio output node.')
 
   return { tts, output }
 }
 
-export function buildTtsPrompt(options: TtsBuildOptions): BuiltTtsPrompt {
+export function buildTtsPrompt(source: ApiGraph, options: TtsBuildOptions): BuiltTtsPrompt {
   const { text, params, voice } = options
-  const graph = structuredClone(template as unknown as ApiGraph)
+  const graph = structuredClone(source)
   const anchors = resolveTtsAnchors(graph)
 
   const node = graph[anchors.tts]!

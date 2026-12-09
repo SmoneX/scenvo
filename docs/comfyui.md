@@ -7,17 +7,23 @@ to their respective owners; naming a model implies no endorsement either way.
 The licence of a weight file governs your use of that model, not this
 repository.
 
-The contract is a workflow file: you build and tune the graph in ComfyUI, Scenvo
-converts it to API format, and from then on a click on a node submits that graph
-with a handful of values replaced.
+The contract is an API-format workflow file that you import once for each node
+kind. You build and tune the graph in ComfyUI, export it, and Scenvo submits that
+graph with a handful of values replaced.
 
-Three workflows ship with the canvas:
+Scenvo ships no workflow. The three node kinds have contracts, not bundled
+graphs:
 
-| Node | Workflow | Template | What it does |
-| --- | --- | --- | --- |
-| video | MiniMax H3 | `minimax-h3.api.json` | text- and reference-to-video, with `@图片1` / `@视频1` / `@音频1` references |
-| image | Qwen 2.1 Turbo, nine steps | `qwen-image-edit.api.json` | edit, outpaint, object removal and masked repaint, with `@图片1`, `@图片2` … in the prompt, sent as `<image1>`, `<image2>` … |
-| audio | IndexTTS 2.5 | `indextts-2.5.api.json` | speech synthesis that clones the voice of a reference recording |
+| Node | Model family | Classes and wiring the contract needs |
+| --- | --- | --- |
+| video | MiniMax H3 | `MiniMaxH3ReferenceToVideo`; a prompt source wired into it; a resolution source (`ResolutionSelector` or a width link); a seed source (`SelfLiftH3Sampler`, `KSampler` or `RandomNoise`); a `BasicScheduler`; and `SaveVideo` or `VHS_VideoCombine` |
+| image | Qwen 2.1 Turbo | `TextEncodeQwenImage21`; `SamplerCustomAdvanced`; `RandomNoise` or `KSampler`; `VAEDecode` with a VAE linked; `SaveImage` |
+| audio | IndexTTS 2.5 | `IndexTTS2_5Node`; `SaveAudioMP3` or `SaveAudio` |
+
+Everything else in the graph — loaders, LoRAs, attention patches, the upscaler,
+third-party nodes — is yours. Scenvo finds the classes above wherever they sit
+and replaces only the values the node owns. A graph that does not satisfy its
+contract is rejected at import, with the missing class or wiring named.
 
 They share one bridge ([`providers/comfy/runtime.ts`](../apps/web/src/providers/comfy/runtime.ts)):
 upload references, build the graph, queue it, follow progress, download the
@@ -26,29 +32,43 @@ result, attach it to a node.
 
 ## Why the workflow is not rebuilt in TypeScript
 
-A tuned graph is not four nodes. The H3 video workflow used here is a hundred
-nodes in the editor and twenty-nine in API form: two LoRAs, a block-sparse
-attention patch, a sigma shift, a chunked feed-forward wrapper, a self-lifting
-two-stage sampler and its upscaler. Rebuilding that in code would mean
-re-deriving every one of those decisions, and every ComfyUI-side tweak would
-have to be ported. The Qwen and IndexTTS templates are shipped the same way.
+A tuned graph is not four nodes. An H3 video graph can be a hundred nodes in the
+editor: two LoRAs, a block-sparse attention patch, a sigma shift, a chunked
+feed-forward wrapper, a two-stage sampler and its upscaler. Rebuilding that in
+code would mean re-deriving every decision, and every ComfyUI-side tweak would
+have to be ported.
 
-So the graph stays yours. `scripts/extract-comfy-api.mjs` opens a running
-ComfyUI, loads your workflow, and calls the *same* `graphToPrompt()` the Queue
-button uses. Whatever you tuned is exactly what runs.
+So the graph stays yours, and Scenvo does not ship a copy. That also keeps the
+licensing boundary clean: every node, model file and LoRA in the graph is one
+you chose, installed and are responsible for. The repository distributes no
+third-party node pack and no weight.
+
+### Exporting and importing
+
+ComfyUI's workflow menu has an **Export (API)** action. Save that JSON anywhere
+outside the repository and import it in Scenvo's left rail under **Tasks →
+Workflows** — one file for video, one for image, one for audio. It is kept in
+this browser's local storage, not in a `.scv`, because a workflow describes a
+machine rather than a scene.
+
+`scripts/extract-comfy-api.mjs` does the same conversion for older ComfyUI
+builds or for automation. It opens a running ComfyUI, loads your UI-format
+workflow, and calls the *same* `graphToPrompt()` the Queue button uses:
 
 ```bash
 node scripts/extract-comfy-api.mjs \
   "$COMFYUI/user/default/workflows/your-workflow.json" \
-  apps/web/src/providers/comfy/workflows/minimax-h3.api.json
+  my-workflow.api.json
 ```
 
-The same command writes any of the three shipped templates — point the second
-argument at `qwen-image-edit.api.json` or `indextts-2.5.api.json` instead.
+The output defaults to `./workflow.api.json`; the command never writes into the
+repository. Import that file in the app. Re-export and re-import whenever you
+edit the workflow. Nothing else needs to change: the values Scenvo owns are
+found by node class, not by node id, so a re-export that renumbers everything
+still works.
 
-Re-run it whenever you edit the workflow. Nothing else needs to change: the
-values Scenvo owns are found by node class, not by node id, so a re-export that
-renumbers everything still works.
+Workflow exports are ignored by git and rejected by CI. They may name private
+models or local paths and must not be published with the project.
 
 ## Which values Scenvo replaces
 
@@ -85,14 +105,14 @@ on the node closes it.
   `transition_step 6 out of range for 4 steps`. Scenvo pulls the handover back to
   `steps - 1` instead, which is what the sampler means anyway.
 - **Unreachable nodes are dropped.** A reference you removed in Scenvo leaves its
-  `LoadImage` behind in the template. ComfyUI validates every node it is given,
-  including orphans, so those are pruned before submission.
+  `LoadImage` behind in the imported graph. ComfyUI validates every node it is
+  given, including orphans, so those are pruned before submission.
 
-## Image workflows (Qwen 2.1 Turbo, nine steps)
+## Image workflows (Qwen 2.1 Turbo)
 
-The image node's workflow panel submits `qwen-image-edit.api.json` in one of five
-modes — text, edit, outpaint, remove, inpaint — all on the template's own turbo chain:
-the nine-step sigma schedule, euler, cfg 1. A click on the node opens the panel
+The image node submits the image workflow you imported in one of five modes —
+text, edit, outpaint, remove, inpaint — keeping that graph's turbo chain. A click
+on the node opens the panel
 directly beneath it and a click on another node (or the same one) closes it;
 selecting anything else closes it too. The node's own picture is the first
 reference and wired images follow in connection order: the prompt's `@` list
@@ -151,7 +171,7 @@ it keeps the same budget on the 32px grid (3136×1344 at 2K).
 - **Remove** (`QwenRemove`) deletes what the selection covers. The painted mask is
   thresholded to a solid marker and a green copy of the picture is composited
   over it with `ImageCompositeMasked`; the prompt then asks for the green area to
-  be removed, which is the convention the community workflow used. A slightly
+  be removed. A slightly
   grown copy of the mask feeds `SetLatentNoiseMask`, so the denoise covers the
   feathered brush edge instead of leaving a tinted rim.
 - **Inpaint** (`QwenInpaint`) is the same pipeline without the green overlay: the
@@ -162,8 +182,8 @@ all zeros by design — this model rebuilds the whole frame from its references 
 and a noise mask on zeros keeps zeros outside the paint, which decodes to a flat
 beige frame. The graph instead runs `VAEEncode` on a copy of the picture scaled to
 the encoder's working size (`ImageScale`), masks that real latent, and composites
-the untouched original back over the decoded result. This is the crop/restore
-idea of the community workflow, rebuilt from stock nodes.
+the untouched original back over the decoded result. The crop/restore pattern is
+built from stock ComfyUI nodes.
 
 Painting happens on the picture itself, and the selection is not tied to the
 remove and repaint modes: every mode except text shows the same brush, so a
@@ -185,17 +205,17 @@ first never supply a selection.
 `LatentUpscale`, `ImagePadForOutpaint`, `ImageScale`, `VAEEncode`, `SetLatentNoiseMask`,
 `ThresholdMask`, `GrowMask`, `InvertMask`, `CropMask`, `MaskToImage`,
 `ImageToMask`, `ImageCompositeMasked`, `GetImageSize` and `EmptyImage` all ship
-with ComfyUI. The community workflow's third-party nodes are not delivered and not
-needed.
+with ComfyUI. If your workflow names a third-party node, install it yourself;
+Scenvo does not deliver node packs.
 
-The template needs the consistency LoRA it names
-(`Qwen2.1 一致性 LoRA` or a compatible replacement), the Qwen 2.1 Turbo
-UNet, the `qwen3vl_8b` text encoder and the Qwen 2.1 VAE. All four loaders are
-stock nodes; point them at your own filenames if yours differ.
+The image workflow's loaders must point at the model files you use — the Qwen
+2.1 Turbo UNet, the `qwen3vl_8b` text encoder, the Qwen 2.1 VAE, and any LoRA
+the graph names. Scenvo neither ships nor verifies those files; install them in
+ComfyUI and export the graph that uses them.
 
 ## Speech (IndexTTS 2.5)
 
-The audio node's synthesis panel submits `indextts-2.5.api.json`. Clicking the
+The audio node submits the audio workflow you imported. Clicking the
 node (without dragging) opens the panel directly beneath it, and clicking the
 node again closes it; selecting anything else also closes it. Moving or creating
 the node never opens the panel. The node has one input, labelled `Text / Audio`:
@@ -228,13 +248,14 @@ order is happy, angry, sad, afraid, disgusted, melancholic, surprised, calm, and
 it is positional, so the vector is the only thing that should ever be edited.
 
 Sample rate, output format and pitch are not exposed because the node accepts
-none of them: the template ends in `SaveAudioMP3` at 320 kbps and the model picks
-its own sample rate. The panel states the fixed output instead of offering
+none of them: the graph must end in `SaveAudioMP3` or `SaveAudio`, and the model
+picks its own sample rate. The panel states the fixed output instead of offering
 controls that would do nothing.
 
-This is the only one of the three templates that needs `custom_nodes/`: install
-`ComfyUI-IndexTTS-2.5` for `IndexTTS2_5Node`, plus ComfyUI's own `SaveAudioMP3`.
-The H3 and Qwen templates use stock nodes and model files only.
+This is the only one of the three contracts that needs `custom_nodes/`: install
+`ComfyUI-IndexTTS-2.5` for `IndexTTS2_5Node`, plus ComfyUI's own `SaveAudioMP3`
+or `SaveAudio`. Scenvo does not ship that pack. The H3 and image workflows can be
+built from stock ComfyUI nodes and the model files their graph names.
 
 ## Addressing ComfyUI
 
@@ -306,22 +327,23 @@ to another tab's save.
 The project keeps its renders; nothing depends on ComfyUI's output folder
 afterwards.
 
-## What the shipped templates require
+## What your workflow must provide
 
-`providers/comfy/workflows/*.api.json` name specific model files. None are
-bundled — the repository ships no weights. The H3 template uses **only nodes that
-ship with ComfyUI**. Install ComfyUI, put the model files where it expects them,
-and the template runs.
+No workflows, node packs or weights are bundled. The graph you import names the
+files it loads; install them in ComfyUI and adjust its loader nodes to your own
+filenames. Scenvo never reads or rewrites those names.
 
-- **ComfyUI 0.39 or newer.** `MiniMaxH3ReferenceToVideo`, `BlockSparseAttention`,
-  `ModelAttentionBackend` and the `Text` primitive are all `comfy_extras` nodes,
-  but they landed over several releases. Older builds reject the prompt with
-  `class not registered`.
-- **Models** — one `diffusion_models` file that can do ref2va
-  (`minimax_h3_hybrid_fl2va_ref2va_*`), the video and audio VAEs, a
-  `qwen3vl_32b_minimax_h3` text encoder, and the DMAD LoRA. The template names
-  specific files; adjust the four loader nodes to whatever your build ships.
-  None of these are bundled — the repository ships no weights.
+- **ComfyUI 0.39 or newer** for the H3 nodes. `MiniMaxH3ReferenceToVideo`,
+  `BlockSparseAttention`, `ModelAttentionBackend` and the `Text` primitive all
+  live in `comfy_extras`, but they landed over several releases. Older builds
+  reject the prompt with `class not registered`.
+- **The models are whatever your graph loads.** For H3 that is usually a
+  `diffusion_models` file that can do ref2va, the video and audio VAEs, a
+  `qwen3vl_32b_minimax_h3` text encoder and a LoRA. For images it is the Qwen
+  2.1 Turbo chain; for speech, the IndexTTS 2.5 files. None are bundled.
+- **Third-party nodes are your install.** IndexTTS needs
+  `ComfyUI-IndexTTS-2.5`. A VideoHelperSuite saver (`VHS_VideoCombine`) is
+  accepted if your graph uses one. Scenvo distributes no node pack.
 
 | Node | Kind | Source |
 | --- | --- | --- |
@@ -333,12 +355,11 @@ and the template runs.
 | `CreateVideo`, `SaveVideo` | output | `comfy_extras/nodes_video.py` |
 | `PrimitiveFloat`, `ComfyMathExpression`, `Text` | seconds → frame count, prompt | `comfy_extras/nodes_primitive.py`, `nodes_math.py` |
 
-**Why the sampling chain is stock.** The official H3 nodes say it plainly:
-"sampling runs on the flat pack with any stock sampler". A two-stage sampler with
-an upscaler (SelfLift) gives a sharper result and is what the reference graph
-used, but it is a third-party node, so the shipped template does not use it. If
-you have it installed, export your own workflow over the template — the values
-Scenvo writes are found by node class, so it adapts to a graph it has never seen.
+**Sampling chain freedom.** The official H3 nodes say sampling runs on the flat
+pack with any stock sampler. Your graph can use a two-stage sampler and an
+upscaler if you have installed those nodes; Scenvo finds the seed and scheduler
+by class and leaves the rest alone.
 
 If a node or a model is missing, ComfyUI rejects the prompt with a per-node error
-that Scenvo surfaces verbatim in the node's job strip.
+that Scenvo surfaces verbatim in the node's job strip. If the graph itself lacks
+a required class, the import is refused before anything is queued.

@@ -60,6 +60,9 @@ uploads/
 *.pt
 *.pth
 *.onnx
+# ComfyUI API workflow exports are user-supplied and may name private models,
+# LoRAs or paths. Import them into Scenvo; never commit them.
+*.api.json
 
 # Allow documentation and UI assets
 !docs/**/*.png

@@ -152,7 +152,7 @@ function roundHalfEven(value: number): number {
   return floor % 2 === 0 ? floor : floor + 1
 }
 
-/** Multiple the H3 template's ResolutionSelector is set to. */
+/** Multiple the H3 workflow's ResolutionSelector is set to. */
 export const RESOLUTION_MULTIPLE = 32
 
 /**

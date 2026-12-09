@@ -15,11 +15,12 @@
  * and re-running this script after they edit the workflow keeps Scenvo in sync.
  *
  * Usage:
- *   node scripts/extract-comfy-api.mjs <workflow.json> [output.json]
+ *   node scripts/extract-comfy-api.mjs <workflow.json> [output.api.json]
  *
- * The output defaults to the template the web app imports. The input has no
- * default: a workflow lives wherever the person running ComfyUI put it, and
- * guessing a path is how a script ends up only working on one machine.
+ * The output defaults to `workflow.api.json` in the current directory. Import
+ * that file in Scenvo's tasks tab: Scenvo ships no workflow, and the graph is
+ * yours to keep private. Do not commit it — it may name models or paths that
+ * belong to one machine.
  */
 
 import { spawn } from 'node:child_process'
@@ -28,15 +29,14 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 const COMFY = process.env.COMFY_URL ?? 'http://127.0.0.1:8188'
-const TEMPLATE = 'apps/web/src/providers/comfy/workflows/minimax-h3.api.json'
 const SOURCE = process.argv[2]
-const OUTPUT = process.argv[3] ?? TEMPLATE
+const OUTPUT = process.argv[3] ?? 'workflow.api.json'
 
 if (!SOURCE) {
-  console.error('Usage: node scripts/extract-comfy-api.mjs <workflow.json> [output.json]')
+  console.error('Usage: node scripts/extract-comfy-api.mjs <workflow.json> [output.api.json]')
   console.error('')
   console.error('  workflow.json  a UI-format workflow saved from ComfyUI')
-  console.error(`  output.json    defaults to ${TEMPLATE}`)
+  console.error('  output.api.json  defaults to ./workflow.api.json; import it in Tasks → Workflows')
   process.exit(1)
 }
 

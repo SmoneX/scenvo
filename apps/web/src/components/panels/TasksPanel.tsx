@@ -15,6 +15,7 @@ import { useComfyStore } from '@/providers/comfy/comfyStore'
 import { cancelGeneration, probe, refreshQueue } from '@/providers/comfy/runtime'
 import { useCanvasStore } from '@/store/canvasStore'
 import { useI18n, useUiStore } from '@/store/uiStore'
+import { WorkflowSettings } from './WorkflowSettings'
 
 export function TasksPanel() {
   const { t } = useI18n()
@@ -76,6 +77,8 @@ export function TasksPanel() {
           {t('tasks.queue', { running: running.length, pending: pending.length })}
         </p>
       )}
+
+      <WorkflowSettings />
 
       <div className="min-h-0 flex-1 overflow-y-auto px-1.5 pb-2">
         {tasks.length === 0 && external.length === 0 ? (

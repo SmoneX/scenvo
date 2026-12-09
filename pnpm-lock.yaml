@@ -75,6 +75,9 @@ importers:
       vite:
         specifier: ^6.0.7
         version: 6.4.4(@types/node@26.6.5)(jiti@1.21.7)
+      vitest:
+        specifier: ^2.1.8
+        version: 2.1.9(@types/node@26.6.5)
 
   packages/core:
     dependencies:

@@ -713,7 +713,7 @@ export function ImageNode(props: NodeProps) {
  * All four modes share one model and one step count, so they share one panel
  * and one generate button. The prompt writes its references the way every other
  * node does — `@图片1`, with a thumbnail — and submission rewrites them into the
- * `<imageN>` names the Qwen template's text encoder expects.
+ * `<imageN>` names the workflow's text encoder expects.
  */
 function ImageWorkflowPanel({
   nodeId,

@@ -12,7 +12,7 @@
 
 Scenvo 是一张无限画布。文本、图片、视频、音频和分镜脚本都以节点形式存在，用连线表达它们之间的依赖关系。它完全运行在浏览器里，项目存在你自己的机器上，对接的是你自己掌控的推理后端——本地 ComfyUI。
 
-Scenvo 不附带任何模型权重，默认也不向任何地方发送数据。目前只有一个 provider——ComfyUI，驱动三套调好的工作流：视频用 MiniMax H3，图片编辑用 Qwen 2.1 Turbo，语音用 IndexTTS 2.5。它周围的边界是一份声明而不是一个分叉，所以再接一个后端是加数据，不是改画布代码。
+Scenvo 不附带任何模型权重，默认也不向任何地方发送数据。目前只有一个 provider——ComfyUI，为三类节点提供接口约定：视频用 MiniMax H3，图片编辑用 Qwen 2.1 Turbo，语音用 IndexTTS 2.5。Scenvo 不附带任何工作流图；你在 ComfyUI 里调好的 API 格式工作流由你自己导入。它周围的边界是一份声明而不是一个分叉，所以再接一个后端是加数据，不是改画布代码。
 
 ## 为什么还要做一个画布工具
 
@@ -27,18 +27,15 @@ Scenvo 的选择相反。
 
 ## 它接什么
 
-Scenvo 本身不带模型。它驱动你已有的 ComfyUI——具体说，是你自己调好的
-工作流。视频节点提交 MiniMax H3 计算图；图片节点提交 Qwen 2.1 Turbo，按描述
-改图；音频节点提交 IndexTTS 2.5，用一段参考录音克隆音色。每次只替换节点自己
-拥有的值：提示词、引用，以及面板里的那几项设置。
+Scenvo 本身不带模型，也不带工作流。它驱动你已有的 ComfyUI——具体说，是你自己调好的工作流。视频节点遵循 MiniMax H3 的接口约定，图片节点遵循 Qwen 2.1 Turbo，音频节点遵循 IndexTTS 2.5。你在任务页签里为每类节点导入一份 API 格式的工作流，Scenvo 只替换节点自己拥有的值：提示词、引用，以及面板里的那几项设置。图里的 LoRA、第三方节点和其他环节都保持你调好时的样子。
 
-工作流不会被重写成代码：`scripts/extract-comfy-api.mjs` 让 ComfyUI 用它自己的
-`graphToPrompt()` 把工作流转成 API 格式，所以你调的 LoRA、注意力补丁、上采样器
-全都原样保留。改完工作流重跑一次脚本即可。详见 `docs/comfyui.md`。
+工作流不会被重写成代码，仓库里也不附带任何工作流图。
+`scripts/extract-comfy-api.mjs` 让 ComfyUI 用它自己的 `graphToPrompt()` 把
+工作流转成可导入的 API 格式；改完工作流后重新导入即可。详见 `docs/comfyui.md`。
 
 ```bash
 pnpm dev            # http://localhost:5600
-pnpm comfy:api      # 工作流改动后，重新导出 API 模板
+pnpm comfy:api path/to/workflow.json my-workflow.api.json
 ```
 
 开发环境下请求走 Vite 的 `/comfy` 代理（ComfyUI 不发 CORS 头，浏览器直连会被拦）。
@@ -200,13 +197,14 @@ packages/core     文档模型、图算法、撤销栈——不含任何 DOM 依
 
 ## 状态
 
-0.2.0 端到端跑通本机 ComfyUI 上的三条工作流：MiniMax H3 出视频、Qwen 2.1 Turbo
-改图、IndexTTS 2.5 配音。连好素材，点「生成」，看着百分比走完，结果回到节点上。
+0.2.0 端到端支持三类 ComfyUI 工作流约定：连好素材，点「生成」，看着百分比走完，
+结果回到节点上。导入对应工作流后，同一条链路也能用 Qwen 2.1 Turbo 改图、用
+IndexTTS 2.5 配音。
 
 - [x] 无限画布、五类节点、类型化连线
 - [x] 撤销重做、编组、项目持久化、`.scv` 导入导出
 - [x] 深浅主题、中英双语
-- [x] ComfyUI 执行 MiniMax H3——文生视频与参考生视频，用的全是 ComfyUI 自带节点
+- [x] ComfyUI 执行 MiniMax H3——文生视频与参考生视频，工作流由用户导入
 - [x] `@图片1` 引用按图自己的槽位顺序编号
 - [x] ComfyUI 改图走 Qwen 2.1 Turbo——`<imageN>` 引用，结果新开一个连线节点，原图不会被覆盖
 - [x] ComfyUI 配音走 IndexTTS 2.5——五种语言、语速、八种情绪，音色克隆自图里的音频
@@ -228,7 +226,7 @@ Scenvo 是一个本地优先的画布工具：不提供在线服务，不含账�
 
 **随附与不随附**
 
-- 本仓库只包含应用代码，不包含模型权重、LoRA、第三方节点或生成素材。
+- 本仓库只包含应用代码，不包含模型权重、LoRA、第三方节点、工作流图或生成素材。
 - 模型与 LoRA 的许可证由各自权利人决定，可能限制商业使用；接入前请自行确认
   并遵守。
 

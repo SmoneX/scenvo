@@ -7,11 +7,27 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### Changed
+
+- **Scenvo no longer bundles ComfyUI workflows.** The three API-format graphs
+  that shipped with the canvas were community-derived and carried node classes
+  and model filenames the project cannot redistribute or support. They are gone.
+  The three node kinds keep their class-based contracts — video (MiniMax H3),
+  image (Qwen 2.1 Turbo) and audio (IndexTTS 2.5) — and the builders still patch
+  only the values a node owns. You now export a workflow from ComfyUI in API
+  format and import it once per kind under **Tasks → Workflows**; Scenvo
+  validates the required classes and wiring before saving it. Workflow exports
+  are ignored by git and rejected by CI, because they may name private models or
+  local paths. See `docs/comfyui.md`.
+- **The export script writes outside the repository.** `pnpm comfy:api` now
+  defaults its output to `./workflow.api.json` instead of a checked-in template.
+  Import that file in the app.
+
 ### Added
 
 - **Text-to-image is the fifth image workflow.** 文生图 sits beside edit, 扩图,
   移除 and 重绘 and runs the same Qwen 2.1 Turbo chain, minus the reference: the
-  prompt drives the encoder's own empty latent, which the template already hands
+  prompt drives the encoder's own empty latent, which the workflow already hands
   to the sampler. It needs no picture in the node and no reference wired in —
   both are ignored rather than uploaded — and the result still arrives as a new
   node, so an empty image node becomes a generator in one click. Resolution
@@ -28,7 +44,7 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   token carrying a small thumbnail; the strip under the prompt lists the same
   numbering. The stored prompt keeps the readable `@图片1` token — copy never
   carries the thumbnail — and submission rewrites it to the `<image1>` name the
-  Qwen template's text encoder expects.
+  workflow's text encoder expects.
 - **Text-to-image chooses its frame, at the model's own sizes.** 画面比例 offers
   智能 plus the same eight ratios the video workflow uses, and 1K/2K print the
   exact pixels of the chosen frame: Qwen-Image-2.1 recommends 2048×2048,
@@ -63,7 +79,7 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   node through save, reload and undo, and is cleared when the node receives a
   different picture. A run never overwrites the source — the result arrives as a
   new node, connected to the one that asked for it. Resolution defaults to the
-  source size, with the template's presets beside it, and the seed is editable
+  source size, with the workflow's presets beside it, and the seed is editable
   and rerollable.
 - **Local storage says whether it is protected.** Scenvo asks the browser for
   persistent storage on boot — retrying once on the first interaction, because
@@ -188,28 +204,10 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 - **Panel text is white where it matters.** In the image, video and audio panels
   and in the video settings panel, values, labels and chips render in pure white;
   section headings and secondary hints keep their grey.
-- **The shipped workflow now uses only nodes that ship with ComfyUI.** The
-  template carried three third-party pieces plus four empty UI shells from a
-  community build. All of them are gone: `SelfLiftH3Sampler` became
-  `RandomNoise` + `BasicGuider` + `SamplerCustomAdvanced`, `VHS_VideoCombine`
-  became `CreateVideo` + `SaveVideo`, `MiniMaxChunkFeedForward` was dropped (its
-  own description says the output matches the unchunked model), and the
-  `社区占位节点` shells were unreachable anyway. `ConditioningZeroOut` went with
-  them — the stock sampler takes no negative. 29 nodes became 22, and the
-  official H3 nodes make the case for it themselves: "sampling runs on the flat
-  pack with any stock sampler."
-- **Video references no longer need VideoHelperSuite.** `LoadVideo` +
-  `GetVideoComponents` decode a clip into the IMAGE batch the reference slot
-  wants, both from `comfy_extras`. Audio references already used the official
-  `LoadAudio`.
-- **The template ships no reference slots.** The old one carried three
-  `LoadImage` nodes named after the author's storyboard frames; next to them, the
-  slots they fed were rebuilt from the node's own wiring on every submit anyway.
-  Both are gone, so the template is valid on its own and names no private file.
 - **The seed is written to whichever input the sampler actually has.** Stock
-  `RandomNoise` calls it `noise_seed`, `KSampler` and `SelfLiftH3Sampler` call it
-  `seed`; writing the wrong key would have left the template's own seed in place
-  and silently ignored the user's.
+  `RandomNoise` calls it `noise_seed`, while `KSampler` and `SelfLiftH3Sampler`
+  call it `seed`; writing the wrong key would leave the workflow's own seed in
+  place and silently ignore the user's.
 
 ### Removed
 

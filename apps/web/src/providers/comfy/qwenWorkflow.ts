@@ -2,23 +2,23 @@
  * Copyright 2026 The Scenvo Authors
  * SPDX-License-Identifier: Apache-2.0
  *
- * Builds a ComfyUI prompt for the five Qwen Image 2.1 turbo workflows.
+ * Builds a ComfyUI prompt for the five Qwen Image 2.1 turbo modes.
  *
- * The chain in `./workflows/qwen-image-edit.api.json` is the user's own tuning:
- * the turbo UNet, the task LoRA, the nine-step sigma schedule. This builder keeps
- * that chain and branches around the encoder:
+ * The imported workflow is the user's own tuning: the turbo UNet, any task
+ * LoRA, their sigma schedule. This builder keeps that chain and branches
+ * around the encoder:
  *
  * - **text** — no reference at all: the prompt drives the encoder's own empty
- *   latent, which the template already hands to the sampler (slot 2). A chosen
- *   aspect resizes that empty latent to its frame first; `auto` keeps the
- *   template's square.
+ *   latent, which the workflow hands to the sampler (slot 2). A chosen aspect
+ *   resizes that empty latent to its frame first; `auto` keeps the workflow's
+ *   square.
  * - **edit** — the source and any wired references go straight to
  *   `TextEncodeQwenImage21`, whose empty latent is what a full-image edit wants.
  * - **outpaint** — `ImagePadForOutpaint` grows the canvas and returns the border
  *   as a mask. The padded frame is VAE-encoded, the border is denoised, and the
  *   original interior is pasted back over the result, so its pixels survive.
  * - **remove** — a green copy of the picture is composited through the painted
- *   mask, matching the source workflow's "remove the green area" prompt.
+ *   mask; the prompt then asks for that green area to be removed.
  * - **inpaint** — the same latent plumbing, without the green overlay, so the
  *   prompt describes what should appear.
  *
@@ -26,9 +26,8 @@
  * design, because this model regenerates the whole frame from its references. A
  * noise mask on zeros keeps zeros outside the painted area, which decodes to a
  * flat beige frame. They instead VAE-encode the picture at the encoder's working
- * size, mask that real latent, and composite the untouched original back — the
- * crop/restore idea of the GH nodes the source workflow used, built only from
- * nodes that ship with ComfyUI.
+ * size, mask that real latent, and composite the untouched original back — a
+ * crop/restore pattern built only from nodes that ship with ComfyUI.
  */
 
 import {
@@ -47,8 +46,6 @@ import {
   type ApiGraph,
   type UploadedMedia,
 } from './apiGraph'
-
-import template from './workflows/qwen-image-edit.api.json'
 
 /** `TextEncodeQwenImage21` autogrows this many reference slots. */
 export const QWEN_MAX_IMAGES = 16
@@ -95,30 +92,30 @@ export interface BuiltQwenPrompt {
 
 export function resolveQwenAnchors(graph: ApiGraph): QwenAnchors {
   const encode = findOne(graph, 'TextEncodeQwenImage21')
-  if (!encode) throw new Error('The Qwen template has no TextEncodeQwenImage21 node.')
+  if (!encode) throw new Error('The image workflow has no TextEncodeQwenImage21 node.')
 
   const sampler = findOne(graph, 'SamplerCustomAdvanced')
-  if (!sampler) throw new Error('The Qwen template has no SamplerCustomAdvanced node.')
+  if (!sampler) throw new Error('The image workflow has no SamplerCustomAdvanced node.')
 
   // `RandomNoise.noise_seed`, not `seed`: the sampler behind it is
   // `SamplerCustomAdvanced`, which takes noise as a separate node.
   const seed = findOne(graph, 'RandomNoise') ?? findOne(graph, 'KSampler')
-  if (!seed) throw new Error('The Qwen template has no noise source to take a seed from.')
+  if (!seed) throw new Error('The image workflow has no noise source to take a seed from.')
   const seedInput = 'seed' in (graph[seed]?.inputs ?? {}) ? 'seed' : 'noise_seed'
 
   const decode = findOne(graph, 'VAEDecode')
-  if (!decode) throw new Error('The Qwen template has no VAEDecode node.')
+  if (!decode) throw new Error('The image workflow has no VAEDecode node.')
   const vaeLink = graph[decode]!.inputs.vae
   const vae = Array.isArray(vaeLink) && typeof vaeLink[0] === 'string' ? vaeLink[0] : null
-  if (!vae) throw new Error('The Qwen template has no VAE connected to VAEDecode.')
+  if (!vae) throw new Error('The image workflow has no VAE connected to VAEDecode.')
 
   const output = findOne(graph, 'SaveImage')
-  if (!output) throw new Error('The Qwen template has no SaveImage node.')
+  if (!output) throw new Error('The image workflow has no SaveImage node.')
 
   return { encode, sampler, seed, seedInput, decode, vae, output }
 }
 
-/** Node id for an injected node, kept clear of the template's numbering. */
+/** Node id for an injected node, kept clear of the imported graph's numbering. */
 function injected(name: string): string {
   return `scenvo_${name}`
 }
@@ -197,9 +194,9 @@ function encodeMasked(
   return [masked, 0]
 }
 
-export function buildQwenPrompt(options: QwenBuildOptions): BuiltQwenPrompt {
+export function buildQwenPrompt(source: ApiGraph, options: QwenBuildOptions): BuiltQwenPrompt {
   const { prompt, params, references, mask, sourceSize } = options
-  const graph = structuredClone(template as unknown as ApiGraph)
+  const graph = structuredClone(source)
   const anchors = resolveQwenAnchors(graph)
 
   const encode = graph[anchors.encode]!
@@ -207,7 +204,7 @@ export function buildQwenPrompt(options: QwenBuildOptions): BuiltQwenPrompt {
   encode.inputs.resolution = params.resolution
 
   // A null seed means "surprise me"; resolving it here keeps every run from
-  // reusing the template's fixed seed.
+  // reusing the workflow's fixed seed.
   graph[anchors.seed]!.inputs[anchors.seedInput] = params.seed ?? randomSeed()
 
   if (options.filenamePrefix) {
@@ -215,8 +212,8 @@ export function buildQwenPrompt(options: QwenBuildOptions): BuiltQwenPrompt {
   }
 
   // The autogrow inputs are flat keys (`images.image_1`), so the previous
-  // template's slots have to be cleared before the new ones are added —
-  // otherwise a removed reference keeps its loader and ComfyUI validates it.
+  // graph's slots have to be cleared before the new ones are added — otherwise
+  // a removed reference keeps its loader and ComfyUI validates it.
   for (const key of Object.keys(encode.inputs)) {
     if (key.startsWith('images.')) delete encode.inputs[key]
   }
@@ -235,7 +232,7 @@ export function buildQwenPrompt(options: QwenBuildOptions): BuiltQwenPrompt {
 
   if (params.mode === 'text') {
     // Nothing to attach: the sampler keeps the encoder's empty latent, which is
-    // the only latent the template ever gives it for a full-frame run. A chosen
+    // the only latent the workflow ever gives it for a full-frame run. A chosen
     // aspect only resizes that zero latent onto the frame — its 64 channels come
     // from the encoder, so no stock empty-latent node can stand in for it.
     const frame = textImageSize(params.resolution, params.aspect)
@@ -363,7 +360,7 @@ export function buildQwenPrompt(options: QwenBuildOptions): BuiltQwenPrompt {
       const green = injected('green')
       const composite = injected('green_over')
       graph[size] = { class_type: 'GetImageSize', inputs: { image: own } }
-      // 0x00ff00, the same green the source workflow asks the model to remove.
+      // 0x00ff00, the colour the remove prompt asks the model to take away.
       graph[green] = {
         class_type: 'EmptyImage',
         inputs: { width: [size, 0], height: [size, 1], batch_size: 1, color: 0x00ff00 },

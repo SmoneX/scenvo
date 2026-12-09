@@ -73,7 +73,7 @@ describe('textImageSize', () => {
 })
 
 describe('imageWorkflowPrompt', () => {
-  it('turns the editor tokens into the template image names', () => {
+  it('turns the editor tokens into the workflow image names', () => {
     expect(imageWorkflowPrompt('把 @图片2 作为场景，人物 @图片1')).toBe(
       '把 <image2> 作为场景，人物 <image1>',
     )

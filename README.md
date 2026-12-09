@@ -16,10 +16,11 @@ machine, and talks to an inference backend you control — a local ComfyUI
 instance.
 
 Scenvo ships no model weights and sends nothing anywhere by default. One provider
-exists today — ComfyUI — driving three tuned workflows: MiniMax H3 for video,
-Qwen 2.1 Turbo for image editing, and IndexTTS 2.5 for speech. The boundary
-around the provider is a declaration rather than a fork, so another backend is
-data, not a branch in the graph code.
+exists today — ComfyUI — with contracts for three node kinds: MiniMax H3 for
+video, Qwen 2.1 Turbo for image editing, and IndexTTS 2.5 for speech. Scenvo
+ships no workflow graph; you import the API-format workflows you tuned in
+ComfyUI. The boundary around the provider is a declaration rather than a fork,
+so another backend is data, not a branch in the graph code.
 
 ## Why another canvas tool
 
@@ -40,21 +41,22 @@ Scenvo takes the opposite stance.
 
 ## What it drives
 
-Scenvo does not ship a model. It drives the ComfyUI you already run — more
-precisely, the workflows you already tuned. Video nodes submit a MiniMax H3
-graph; image nodes submit Qwen 2.1 Turbo for instruction-based edits; audio nodes
-submit IndexTTS 2.5 to clone a voice from a reference recording. Each one replaces
-only the values the node owns — prompt, references, and the handful of settings
-in its panel.
+Scenvo does not ship a model or a workflow. It drives the ComfyUI you already
+run — more precisely, the workflows you already tuned. A video node follows a
+MiniMax H3 contract; an image node follows Qwen 2.1 Turbo; an audio node follows
+IndexTTS 2.5. You import one API-format graph per kind in the tasks tab, and
+Scenvo replaces only the values the node owns — prompt, references, and the
+handful of settings in its panel. Everything else in the graph, from LoRAs to
+third-party nodes, stays exactly as you built it.
 
-The graphs are never rewritten in code. `scripts/extract-comfy-api.mjs` has
-ComfyUI convert a workflow with its own `graphToPrompt()`, so your LoRAs,
-attention patches and upscaler stay exactly as you set them. Re-run the script
-after editing a workflow. See `docs/comfyui.md`.
+A graph is never rewritten in code, and no graph is bundled here.
+`scripts/extract-comfy-api.mjs` has ComfyUI convert your workflow with its own
+`graphToPrompt()` so it can be imported. Re-import after editing it. See
+`docs/comfyui.md`.
 
 ```bash
 pnpm dev            # http://localhost:5600
-pnpm comfy:api      # re-export the workflow after editing it
+pnpm comfy:api path/to/workflow.json my-workflow.api.json
 ```
 
 In development, requests go through Vite's `/comfy` proxy: ComfyUI sends no CORS
@@ -256,16 +258,16 @@ parsing live there rather than in the UI.
 
 ## Status
 
-0.2.0 runs three ComfyUI workflows end to end: you wire a prompt to a video node,
-press Generate, watch the percentage, and the finished clip lands back on the
-node. The same loop edits pictures through Qwen 2.1 Turbo and synthesises voice
-through IndexTTS 2.5.
+0.2.0 supports three ComfyUI workflow contracts end to end: you wire a prompt to
+a video node, press Generate, watch the percentage, and the finished clip lands
+back on the node. The same loop edits pictures through Qwen 2.1 Turbo and
+synthesises voice through IndexTTS 2.5 once you import each workflow.
 
 - [x] Infinite canvas, five node types, typed connections
 - [x] Undo/redo, grouping, project persistence, `.scv` import/export
 - [x] Dark/light themes, Chinese and English
 - [x] ComfyUI execution for MiniMax H3 — text-to-video and reference-to-video,
-      on nodes that ship with ComfyUI itself
+      with a user-imported API workflow
 - [x] ComfyUI image editing with Qwen 2.1 Turbo — `<imageN>` references and
       non-destructive, connected results
 - [x] ComfyUI speech with IndexTTS 2.5 — five languages, speed, eight emotion
@@ -295,7 +297,7 @@ you run yourself.
 **What is and is not included**
 
 - This repository contains application code only. It ships no model weights,
-  LoRAs, third-party nodes or generated media.
+  LoRAs, third-party nodes, workflow graphs or generated media.
 - Model and LoRA licences are set by their respective rights holders and may
   restrict commercial use. Check them before you connect a backend.
 

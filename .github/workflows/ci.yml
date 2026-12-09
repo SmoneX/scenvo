@@ -50,7 +50,13 @@ jobs:
             echo "::error::Project files are tracked outside examples/. See .gitignore."
             exit 1
           fi
-          echo "No media, model files or stray projects tracked."
+          # ComfyUI workflows are user-supplied and may name private models,
+          # LoRAs or local paths. Scenvo ships none.
+          if [ -n "$(git ls-files '*.api.json')" ]; then
+            echo "::error::A ComfyUI API workflow is tracked. Import it in the app; do not commit it."
+            exit 1
+          fi
+          echo "No media, model files, workflow exports or stray projects tracked."
 
       - name: Check for handover notes
         run: |

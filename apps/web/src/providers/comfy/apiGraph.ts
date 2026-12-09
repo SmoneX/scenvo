@@ -18,6 +18,55 @@ export type ApiNode = {
 
 export type ApiGraph = Record<string, ApiNode>
 
+/** Local import limit, high enough for a large tuned graph and low enough to stop a mistake. */
+export const MAX_WORKFLOW_NODES = 5_000
+
+/**
+ * Checks that a parsed JSON value has the shape `/prompt` expects.
+ *
+ * This is the boundary between a file the user picked and the graph builders.
+ * It deliberately does not know which classes a workflow needs; that is each
+ * builder's `resolveAnchors`, which can explain the missing node by name.
+ */
+export function parseApiGraph(value: unknown): ApiGraph {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error('The file is not a ComfyUI API-format workflow.')
+  }
+
+  const entries = Object.entries(value)
+  if (entries.length === 0) {
+    throw new Error('The workflow contains no nodes.')
+  }
+  if (entries.length > MAX_WORKFLOW_NODES) {
+    throw new Error(`The workflow has more than ${MAX_WORKFLOW_NODES} nodes.`)
+  }
+
+  for (const [id, entry] of entries) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      throw new Error(`Node "${id}" is not an object.`)
+    }
+    const node = entry as Partial<ApiNode>
+    if (typeof node.class_type !== 'string' || !node.class_type) {
+      throw new Error(`Node "${id}" has no class_type.`)
+    }
+    if (!node.inputs || typeof node.inputs !== 'object' || Array.isArray(node.inputs)) {
+      throw new Error(`Node "${id}" has no inputs object.`)
+    }
+  }
+
+  return value as ApiGraph
+}
+
+/** Shape check used when re-reading saved workflows. */
+export function isApiGraph(value: unknown): value is ApiGraph {
+  try {
+    parseApiGraph(value)
+    return true
+  } catch {
+    return false
+  }
+}
+
 /** A media file already sitting in ComfyUI's input directory. */
 export interface UploadedMedia {
   /** Name as returned by ComfyUI, possibly relative to a subfolder. */

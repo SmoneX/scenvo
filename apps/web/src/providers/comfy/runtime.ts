@@ -5,15 +5,15 @@
  * The bridge between a media node and a running ComfyUI.
  *
  * One generation is: collect the references wired into the node, push their
- * bytes into ComfyUI's input folder, build the prompt from the project's
- * workflow template, queue it, follow progress, then pull the finished file back
+ * bytes into ComfyUI's input folder, build the prompt from the workflow the
+ * user imported, queue it, follow progress, then pull the finished file back
  * into the local asset store.
  *
- * Three workflows are wired up, each with its own submission and result rules:
- * MiniMax H3 writes a clip back into the node, Qwen Image 2.1 creates a new
- * linked image node beside the source, and IndexTTS 2.5 replaces the audio in
- * place. Everything is dispatched from `submitGeneration`; the finaliser picks
- * the same branch from the job it recorded.
+ * Three workflow contracts are wired up, each with its own submission and result
+ * rules: MiniMax H3 writes a clip back into the node, Qwen Image 2.1 creates a
+ * new linked image node beside the source, and IndexTTS 2.5 replaces the audio
+ * in place. Everything is dispatched from `submitGeneration`; the finaliser
+ * picks the same branch from the job it recorded.
  *
  * All of that lives here rather than in a component because the work outlives
  * any one render: a clip taking four minutes must keep going while the user
@@ -52,6 +52,8 @@ import { useComfyStore, type ComfyTask } from './comfyStore'
 import { buildH3Prompt, fitReferences } from './h3Workflow'
 import { buildQwenPrompt } from './qwenWorkflow'
 import { buildTtsPrompt } from './ttsWorkflow'
+import { validateWorkflow } from './workflowContract'
+import { useWorkflowStore, type WorkflowKind } from './workflowStore'
 
 type MediaKind = 'image' | 'video' | 'audio'
 
@@ -463,6 +465,7 @@ export type SubmitFailure =
         | 'no-mask'
         | 'no-pad'
         | 'no-voice'
+        | 'no-workflow'
         | 'offline'
         | 'upload'
         | 'rejected'
@@ -481,6 +484,38 @@ function offline(): SubmitFailure | null {
   const comfy = useComfyStore.getState()
   if (comfy.online) return null
   return fail('offline', `ComfyUI is not reachable at ${comfy.url}.`)
+}
+
+const MISSING_WORKFLOW_KEY = {
+  video: 'comfy.workflowMissing.video',
+  image: 'comfy.workflowMissing.image',
+  audio: 'comfy.workflowMissing.audio',
+} as const
+
+/**
+ * The graph this kind should run, or a readable reason why it cannot.
+ *
+ * A saved graph can be older than the contract — or edited by hand in local
+ * storage — so validation runs again here, not only at import time.
+ */
+function configuredWorkflow(
+  kind: WorkflowKind,
+): { ok: true; graph: ApiGraph } | { ok: false; message: string } {
+  const record = useWorkflowStore.getState().workflows[kind]
+  const locale = useUiStore.getState().locale
+  if (!record) {
+    return { ok: false, message: translate(locale, MISSING_WORKFLOW_KEY[kind]) }
+  }
+  try {
+    return { ok: true, graph: validateWorkflow(kind, record.graph) }
+  } catch (error) {
+    return {
+      ok: false,
+      message: translate(locale, 'comfy.workflowInvalid', {
+        message: error instanceof Error ? error.message : String(error),
+      }),
+    }
+  }
 }
 
 /** Prompt text from a text node feeding this node. */
@@ -590,6 +625,9 @@ async function submitVideo(
     return fail('empty-prompt', 'Write a prompt, or wire a text node in.')
   }
 
+  const workflow = configuredWorkflow('video')
+  if (!workflow.ok) return fail('no-workflow', workflow.message)
+
   const down = offline()
   if (down) return down
 
@@ -605,7 +643,7 @@ async function submitVideo(
     )
   }
 
-  const built = buildH3Prompt({
+  const built = buildH3Prompt(workflow.graph, {
     params,
     prompt,
     references: budget.accepted,
@@ -673,7 +711,7 @@ async function submitImage(
   const mode = params.mode
   const typed = node.data.prompt?.trim() ?? ''
   const wired = wiredPromptText(doc, node.id)
-  // The workbench writes `@图片1`; the template's text encoder wants
+  // The workbench writes `@图片1`; the workflow's text encoder wants
   // `<image1>`. Rewriting here keeps the saved prompt readable and every
   // regeneration consistent with what was queued.
   const prompt = imagePrompt(mode, imageWorkflowPrompt(typed || wired))
@@ -688,6 +726,9 @@ async function submitImage(
           : 'Describe the edit first.',
     )
   }
+
+  const workflow = configuredWorkflow('image')
+  if (!workflow.ok) return fail('no-workflow', workflow.message)
 
   const own = Boolean((node.data as { assetId?: string }).assetId)
   const wiredImages = mode === 'text' ? [] : referencedNodes(doc, node.id, ['image'])
@@ -747,7 +788,7 @@ async function submitImage(
     : undefined
   const sizeData = (selectionSource ?? node).data as { width?: number; height?: number }
 
-  const built = buildQwenPrompt({
+  const built = buildQwenPrompt(workflow.graph, {
     prompt,
     params,
     references,
@@ -788,6 +829,9 @@ async function submitAudio(
   const text = typed || wired
   if (!text) return fail('empty-prompt', 'Write what should be spoken.')
 
+  const workflow = configuredWorkflow('audio')
+  if (!workflow.ok) return fail('no-workflow', workflow.message)
+
   const voice =
     referencedNodes(doc, node.id, ['audio'])[0] ??
     ((node.data as { assetId?: string }).assetId ? node : null)
@@ -801,7 +845,7 @@ async function submitAudio(
   const reference = uploads.media[0]
   if (!reference) return fail('no-voice', 'Wire in a voice to clone, or load one into this node.')
 
-  const built = buildTtsPrompt({
+  const built = buildTtsPrompt(workflow.graph, {
     text,
     params,
     voice: reference,

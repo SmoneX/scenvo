@@ -2,16 +2,15 @@
  * Copyright 2026 The Scenvo Authors
  * SPDX-License-Identifier: Apache-2.0
  *
- * Builds a ComfyUI prompt for MiniMax H3 from the project's own workflow.
+ * Builds a ComfyUI prompt for MiniMax H3 from the workflow the user imported.
  *
- * The template in `./workflows/minimax-h3.api.json` is exported from a real,
- * hand-tuned ComfyUI workflow by `scripts/extract-comfy-api.mjs`. It is the
- * single source of truth for the model chain — samplers, LoRAs, attention
- * patches, upscaler — so Scenvo never has to model that graph and never drifts
- * from what the user actually tuned in ComfyUI.
+ * Scenvo ships no graph. The imported API-format graph is the single source of
+ * truth for the model chain — samplers, LoRAs, attention patches, upscaler — so
+ * Scenvo never has to model that chain and never drifts from what the user
+ * actually tuned in ComfyUI.
  *
- * This file does three things to it: set the handful of values Scenvo owns,
- * attach the media the node is wired to, and drop the nodes that nothing
+ * This file does three things to that graph: set the handful of values Scenvo
+ * owns, attach the media the node is wired to, and drop the nodes that nothing
  * reaches any more (a removed reference leaves its loader behind).
  */
 
@@ -26,8 +25,6 @@ import {
   type UploadedMedia,
 } from './apiGraph'
 
-import template from './workflows/minimax-h3.api.json'
-
 export interface BuildOptions {
   params: VideoGenerationParams
   prompt: string
@@ -40,7 +37,7 @@ export interface BuildOptions {
 /**
  * Node ids Scenvo needs to touch, discovered by class rather than hard-coded.
  *
- * The ids come from the exported template and would survive an edit, but a user
+ * The ids come from the imported graph and would survive an edit, but a user
  * who re-saves their workflow may well renumber everything. Resolving by class
  * means a re-export keeps working without touching this file.
  */
@@ -55,7 +52,7 @@ export interface H3Anchors {
    *
    * `SelfLiftH3Sampler` and `KSampler` call it `seed`; the official
    * `RandomNoise` calls it `noise_seed`. Writing the wrong key would leave the
-   * template's own seed in place and silently ignore the user's.
+   * workflow's own seed in place and silently ignore the user's.
    */
   seedInput: string
   duration: string
@@ -64,10 +61,10 @@ export interface H3Anchors {
 
 export function resolveAnchors(graph: ApiGraph): H3Anchors {
   const main = findOne(graph, 'MiniMaxH3ReferenceToVideo')
-  if (!main) throw new Error('The H3 template has no MiniMaxH3ReferenceToVideo node.')
+  if (!main) throw new Error('The video workflow has no MiniMaxH3ReferenceToVideo node.')
 
   const prompt = upstream(graph, main, 'prompt')
-  if (!prompt) throw new Error('The H3 template does not wire a prompt into the main node.')
+  if (!prompt) throw new Error('The video workflow does not wire a prompt into the main node.')
 
   // `length` is derived: a PrimitiveFloat (seconds) feeds a ComfyMathExpression
   // that converts to frames and snaps them to the model's 17-frame stride. The
@@ -77,13 +74,13 @@ export function resolveAnchors(graph: ApiGraph): H3Anchors {
     (lengthSource && upstream(graph, lengthSource, 'values.a')) ?? lengthSource
 
   const aspect = upstream(graph, main, 'width') ?? findOne(graph, 'ResolutionSelector')
-  if (!aspect) throw new Error('The H3 template has no resolution source.')
+  if (!aspect) throw new Error('The video workflow has no resolution source.')
 
   const seed =
     findOne(graph, 'SelfLiftH3Sampler') ??
     findOne(graph, 'KSampler') ??
     findOne(graph, 'RandomNoise')
-  if (!seed) throw new Error('The H3 template has no sampler to take a seed from.')
+  if (!seed) throw new Error('The video workflow has no sampler to take a seed from.')
 
   const seedInput = 'seed' in (graph[seed]?.inputs ?? {}) ? 'seed' : 'noise_seed'
 
@@ -94,17 +91,17 @@ export function resolveAnchors(graph: ApiGraph): H3Anchors {
     (samplerSigmas && graph[samplerSigmas]?.class_type === 'BasicScheduler'
       ? samplerSigmas
       : null) ?? findOne(graph, 'BasicScheduler')
-  if (!steps) throw new Error('The H3 template has no scheduler to take steps from.')
+  if (!steps) throw new Error('The video workflow has no scheduler to take steps from.')
 
   // `VHS_VideoCombine` is from a third-party pack; `SaveVideo` is the official
   // one. Both are accepted so an exported workflow of either shape still runs.
   const output = findOne(graph, 'VHS_VideoCombine') ?? findOne(graph, 'SaveVideo')
-  if (!output) throw new Error('The H3 template has no output node.')
+  if (!output) throw new Error('The video workflow has no output node.')
 
   return { main, prompt, aspect, steps, seed, seedInput, duration: duration ?? main, output }
 }
 
-/** Node ids for injected reference loaders, kept clear of the template's. */
+/** Node ids for injected reference loaders, kept clear of the imported graph's. */
 function referenceNodeId(prefix: string, index: number): string {
   return `scenvo_${prefix}_${index + 1}`
 }
@@ -123,9 +120,9 @@ export interface BuiltPrompt {
  * `ref_image_1`, and so on. Video and audio keep their own sequences, matching
  * the Image N / Video N / Audio N convention models in this family use.
  */
-export function buildH3Prompt(options: BuildOptions): BuiltPrompt {
+export function buildH3Prompt(source: ApiGraph, options: BuildOptions): BuiltPrompt {
   const { params, prompt, references } = options
-  const graph = structuredClone(template as unknown as ApiGraph)
+  const graph = structuredClone(source)
   const anchors = resolveAnchors(graph)
 
   // --- values Scenvo owns ------------------------------------------------
@@ -162,7 +159,7 @@ export function buildH3Prompt(options: BuildOptions): BuiltPrompt {
   }
 
   // A null seed means "surprise me", so it is resolved here rather than leaving
-  // the template's own seed in place — that would make every run identical.
+  // the workflow's own seed in place — that would make every run identical.
   graph[anchors.seed]!.inputs[anchors.seedInput] = params.seed ?? randomSeed()
 
   if (options.filenamePrefix) {

@@ -82,7 +82,7 @@ describe('resolveOutputSize', () => {
   })
 
   it('matches the 1920×1088 recorded in the workflow\'s own preview', () => {
-    // The template's saved preview is 1920×1088, which is exactly 2.0 MP here.
+    // The workflow's saved preview is 1920×1088, which is exactly 2.0 MP here.
     expect(resolveOutputSize('16:9 (Widescreen)', 2.0)).toEqual({ width: 1920, height: 1088 })
   })
 

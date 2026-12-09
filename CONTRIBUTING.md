@@ -100,7 +100,7 @@ pnpm smoke:ux       # node interactions: drops, ports, copy, mentions, frames
 pnpm smoke:link     # connections, the create-palette, the moving light
 pnpm smoke:media    # what actually gets decoded and drawn
 pnpm smoke:comfy    # the video node's parameter panel
-pnpm smoke:generate # one real generation (needs ComfyUI on :8188)
+pnpm smoke:generate # one real generation; set SCENVO_VIDEO_WORKFLOW to an API JSON
 pnpm smoke:lab      # the Lab page and its 56 self-checks
 ```
 
