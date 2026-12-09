@@ -266,7 +266,7 @@ parsing live there rather than in the UI.
 
 ## Status
 
-0.3.0 supports three ComfyUI workflow contracts end to end: you wire a prompt to
+0.3.1 supports three ComfyUI workflow contracts end to end: you wire a prompt to
 a video node, press Generate, watch the percentage, and the finished clip lands
 back on the node. The same loop edits pictures through the image contract and
 synthesises voice through the audio contract once you import each workflow.

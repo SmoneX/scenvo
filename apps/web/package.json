@@ -1,6 +1,6 @@
 {
   "name": "@scenvo/web",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "private": true,
   "description": "Scenvo web client \u2014 infinite canvas workbench",
   "license": "Apache-2.0",
