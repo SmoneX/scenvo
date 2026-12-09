@@ -341,8 +341,7 @@ you run yourself.
 - Third-party model names may appear in the technical documentation for
   compatibility only. They belong to their respective owners; naming a model
   implies neither that its owner endorses Scenvo nor that Scenvo endorses it.
-- Scenvo is a personal project, unrelated to any employer, and does not
-  represent anyone else's position.
+- Scenvo is a personal project and does not represent anyone else's position.
 
 ## License
 
