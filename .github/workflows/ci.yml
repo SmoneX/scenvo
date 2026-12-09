@@ -41,11 +41,26 @@ jobs:
         run: |
           # Media and model files must never enter the repository. Catch a
           # misconfigured .gitignore before review rather than after merge.
-          if git ls-files | grep -Ei '\.(mp4|mov|webm|wav|mp3|flac|safetensors|ckpt|gguf|onnx|psd)$'; then
+          if git ls-files | grep -Ei '\.(mp4|mov|mkv|webm|avi|wav|mp3|flac|m4a|ogg|aac|safetensors|ckpt|gguf|pt|pth|onnx|bin|psd)$'; then
             echo "::error::Media or model files are tracked by git. See CONTRIBUTING.md."
             exit 1
           fi
-          echo "No media or model files tracked."
+          # .gitignore allows examples/*.scv and ignores the rest.
+          if git ls-files '*.scv' | grep -v '^examples/'; then
+            echo "::error::Project files are tracked outside examples/. See .gitignore."
+            exit 1
+          fi
+          echo "No media, model files or stray projects tracked."
+
+      - name: Check for handover notes
+        run: |
+          # Handover notes hold local paths and the author's own backend setup.
+          # They travel with a directory copy, never with the repository.
+          if git ls-files | grep -Eiq '(^|/)HANDOVER/'; then
+            echo "::error::HANDOVER/ is local-only and must not be published."
+            exit 1
+          fi
+          echo "No handover notes tracked."
 
       - name: Check for secrets and private paths
         run: |
@@ -80,4 +95,3 @@ jobs:
             exit 1
           fi
           echo "Every source file declares its licence."
-"
