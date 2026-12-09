@@ -15,8 +15,8 @@ import { validateWorkflow } from './workflowContract'
 
 /**
  * These are interface fixtures, not usable model graphs. They contain only the
- * classes each contract resolves and no model filenames, so they can live in
- * the repository while real workflows stay private and user-supplied.
+ * classes each contract resolves and no real model filenames, so they can live
+ * in the repository while real workflows stay private and user-supplied.
  */
 function videoGraph(): ApiGraph {
   return {

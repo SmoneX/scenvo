@@ -61,14 +61,15 @@ node scripts/extract-comfy-api.mjs \
   my-workflow.api.json
 ```
 
-The output defaults to `./workflow.api.json`; the command never writes into the
-repository. Import that file in the app. Re-export and re-import whenever you
-edit the workflow. Nothing else needs to change: the values Scenvo owns are
-found by node class, not by node id, so a re-export that renumbers everything
-still works.
+The output defaults to `./workflow.api.json` in the current directory. It is not
+a tracked path: exports are ignored by git and rejected by CI, so they cannot
+enter the repository. Import that file in the app. Re-export and re-import
+whenever you edit the workflow. Nothing else needs to change: the values Scenvo
+owns are found by node class, not by node id, so a re-export that renumbers
+everything still works.
 
-Workflow exports are ignored by git and rejected by CI. They may name private
-models or local paths and must not be published with the project.
+Workflow exports may name private models or local paths and must not be
+published with the project.
 
 ## Which values Scenvo replaces
 

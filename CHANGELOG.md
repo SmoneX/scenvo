@@ -19,9 +19,10 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   validates the required classes and wiring before saving it. Workflow exports
   are ignored by git and rejected by CI, because they may name private models or
   local paths. See `docs/comfyui.md`.
-- **The export script writes outside the repository.** `pnpm comfy:api` now
+- **The export script no longer writes a tracked file.** `pnpm comfy:api` now
   defaults its output to `./workflow.api.json` instead of a checked-in template.
-  Import that file in the app.
+  Exports are ignored by git and rejected by CI, so they cannot enter the
+  repository. Import that file in the app.
 
 ### Added
 

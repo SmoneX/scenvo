@@ -130,8 +130,8 @@ export function buildH3Prompt(source: ApiGraph, options: BuildOptions): BuiltPro
 
   const promptNode = graph[anchors.prompt]
   if (promptNode) {
-    // Some exports wire a Text node; others put the string straight on the main
-    // node. Writing both is harmless and covers either shape.
+    // The contract requires a wired prompt source. When that source is a Text
+    // node, keep its text in sync with the value written on the main node.
     promptNode.inputs.text = prompt
   }
 
