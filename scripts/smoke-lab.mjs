@@ -227,6 +227,23 @@ async function main() {
 
     // --- self checks ------------------------------------------------------
     console.log('\nSelf-checks')
+
+    // The button is disabled while the previous fixture is still being written.
+    // Clicking it then is a no-op, so wait for it to come back before clicking.
+    let checksEnabled = false
+    for (let attempt = 0; attempt < 40; attempt += 1) {
+      checksEnabled = await evaluate(
+        ws,
+        `(() => {
+           const target = document.querySelector('[data-action="run-checks"]');
+           return Boolean(target) && !target.disabled;
+         })()`,
+      )
+      if (checksEnabled) break
+      await sleep(200)
+    }
+    assert(checksEnabled, 'self-check button enabled')
+
     const clickedChecks = await evaluate(
       ws,
       `(() => {
@@ -237,26 +254,32 @@ async function main() {
        })()`,
     )
     assert(clickedChecks, 'self-check button found')
-    await sleep(1800)
 
-    const summary = await evaluate(
-      ws,
-      `(() => {
-         const aside = document.querySelector('aside');
-         const text = aside ? aside.innerText : '';
-         const match = text.match(/(\\d+)\\s*(?:\\/|of)\\s*(\\d+)/);
-         const failures = [...aside.querySelectorAll('li')]
-           .filter((li) => li.querySelector('svg'))
-           .map((li) => li.innerText.trim())
-           .filter((t) => t.length > 0);
-         return {
-           hasSummary: Boolean(match),
-           raw: match ? match[0] : null,
-           failures,
-           text: text.slice(0, 400),
-         };
-       })()`,
-    )
+    // Checks run a frame after the click; poll instead of assuming a fixed
+    // duration, which is brittle on a slow machine or a cold IndexedDB.
+    let summary = null
+    for (let attempt = 0; attempt < 40; attempt += 1) {
+      await sleep(200)
+      summary = await evaluate(
+        ws,
+        `(() => {
+           const aside = document.querySelector('aside');
+           const text = aside ? aside.innerText : '';
+           const match = text.match(/(\\d+)\\s*(?:\\/|of)\\s*(\\d+)/);
+           const failures = [...aside.querySelectorAll('li')]
+             .filter((li) => li.querySelector('svg'))
+             .map((li) => li.innerText.trim())
+             .filter((t) => t.length > 0);
+           return {
+             hasSummary: Boolean(match),
+             raw: match ? match[0] : null,
+             failures,
+             text: text.slice(0, 400),
+           };
+         })()`,
+      )
+      if (summary.hasSummary) break
+    }
 
     assert(summary.hasSummary, `self-check produced a summary (${summary.raw})`)
 
