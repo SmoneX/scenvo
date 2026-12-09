@@ -26,8 +26,8 @@ value is invented: no real media, no real names, nothing location-specific.
 | Stress test | 200 | Grid of mixed node types with a horizontal chain. For performance work. |
 | All node types | 9 | Two of each type — one empty, one populated — plus a group frame. The gallery for UI review. |
 
-Fixtures are written into the same IndexedDB store as real projects. Delete them
-from the project list when you are done; they are prefixed `Fixture —`.
+Fixtures stay in memory. Generating one does not write to IndexedDB, so the real
+project list is untouched; reloading the lab returns to the gallery fixture.
 
 ## Self-checks
 

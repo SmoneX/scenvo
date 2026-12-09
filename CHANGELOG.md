@@ -7,6 +7,14 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### Changed
+
+- **The lab no longer writes fixtures into the project library.** Generating a
+  fixture keeps it in memory, so the real project list and IndexedDB store are
+  untouched.
+- **Production builds no longer ship source maps.** `pnpm build` omits `.map`
+  files; development source maps are unaffected.
+
 ## [0.3.0] - 2026-12-10
 
 ### Changed

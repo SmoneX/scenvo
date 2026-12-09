@@ -32,9 +32,7 @@ import { StatusBar } from '@/components/StatusBar'
 import { Toasts } from '@/components/Toasts'
 import { FIXTURES } from './fixtures'
 import { runChecks, type CheckRun } from './checks'
-import { putProject } from '@/lib/db'
 import { useCanvasStore } from '@/store/canvasStore'
-import { useProjectStore } from '@/store/projectStore'
 import { applyTheme, useI18n, useUiStore } from '@/store/uiStore'
 
 export function Lab() {
@@ -51,14 +49,12 @@ export function Lab() {
     applyTheme(theme)
   }, [theme])
 
-  // The lab starts on its own fixture rather than the user's last project, so
-  // opening it never changes what the workbench will restore.
+  // The lab starts on its own fixture rather than the user's last project, and
+  // keeps it in memory: opening the lab neither changes what the workbench will
+  // restore nor writes a fixture into the project library.
   useEffect(() => {
     const doc = FIXTURES[FIXTURES.length - 1]?.build()
-    if (doc) {
-      useCanvasStore.getState().loadDocument(doc, null)
-      useCanvasStore.getState().markSaved(doc.meta.id)
-    }
+    if (doc) useCanvasStore.getState().loadDocument(doc, null)
   }, [])
 
   const generate = useCallback(
@@ -76,17 +72,7 @@ export function Lab() {
         const doc: ScenvoDocument = fixture.build()
         const buildMs = Math.round(performance.now() - started)
 
-        useCanvasStore.getState().loadDocument(doc, doc.meta.id)
-        useCanvasStore.getState().markSaved(doc.meta.id)
-
-        await putProject({
-          id: doc.meta.id,
-          name: doc.meta.name,
-          createdAt: Date.now(),
-          updatedAt: Date.now(),
-          doc,
-        })
-        await useProjectStore.getState().refresh()
+        useCanvasStore.getState().loadDocument(doc, null)
 
         // Frame the whole fixture. Without this a large project opens at its
         // saved zoom and most nodes stay outside the viewport, which is
